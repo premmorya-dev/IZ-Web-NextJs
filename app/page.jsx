@@ -5,7 +5,7 @@ import HowItWorks from "@/components/home/HowItWorks";
 import WhyChooseInvoicezy from "@/components/home/WhyChooseInvoicezy";
 import TemplateShowcase from "@/components/home/TemplateShowcase";
 import DemoVideo from "@/components/demo-video/DemoVideoClient";
-import InvoiceToolSection from "@/app/free-invoice-generator/components/InvoiceToolSection2";
+import InvoiceToolSection from "@/app/free-invoice-generator/components/invoiceToolSection";
 
 export const metadata = {
   title:

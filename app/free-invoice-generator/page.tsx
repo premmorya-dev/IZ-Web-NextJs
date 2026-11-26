@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import InvoiceGeneratorHero from "./components/InvoiceGeneratorHero";
-import InvoiceToolSection from "./components/invoiceToolSection2";
+import InvoiceToolSection from "./components/invoiceToolSection";
 import HowItWorksSection from "./components/HowItWorksSection";
 import FeaturesGrid from "./components/FeaturesGrid";
 import IndustriesSection from "./components/IndustriesSection";

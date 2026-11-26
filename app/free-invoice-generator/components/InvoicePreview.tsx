@@ -10,14 +10,66 @@ import type { InvoiceState } from "./invoiceTypes";
  *   scaled to fit the screen, so on a phone the customer sees the WHOLE invoice
  *   exactly as it will print, never a squeezed or broken layout.
  * - Zoom controls (+ / − / Fit) and double-tap zoom let people read every detail.
- *   When zoomed, the sheet scrolls inside its own box. Pinch-zoom also works.
  * - Three templates (premium / modern / minimal) driven by state.design.
- * - All totals come from computeInvoiceTotals(), which the tool section also
- *   uses, so the number on the sticky bar always equals the invoice total.
+ * - Logo & signature images are size-capped with INLINE styles (no Tailwind
+ *   dependency), so a huge upload can never stretch the invoice.
+ * - Pass `onChange` to enable the "Remove logo / Remove signature" buttons.
  */
 
 export const INVOICE_PAGE_WIDTH = 794;
 const PAGE_MIN_HEIGHT = 1123;
+
+const LOGO_MAX_W = 132;
+const LOGO_MAX_H = 64;
+const SIGN_MAX_W = 200;
+const SIGN_MAX_H = 64;
+
+/* --------------------------- image upload helper --------------------------- */
+
+/**
+ * Use this in your upload handler so big images are shrunk BEFORE they are
+ * stored in state (smaller data URL, faster preview/PDF, no layout issues):
+ *
+ *   const url = await resizeImageToDataUrl(file, 400, 400);          // logo
+ *   const url = await resizeImageToDataUrl(file, 500, 200);          // signature
+ */
+export function resizeImageToDataUrl(
+  file: File,
+  maxW = 400,
+  maxH = 400,
+  type: "image/png" | "image/jpeg" = "image/png"
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const ratio = Math.min(1, maxW / img.width, maxH / img.height);
+      const w = Math.max(1, Math.round(img.width * ratio));
+      const h = Math.max(1, Math.round(img.height * ratio));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error("Canvas not supported"));
+        return;
+      }
+      if (type === "image/jpeg") {
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(objectUrl);
+      resolve(canvas.toDataURL(type, 0.92));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error("Invalid image"));
+    };
+    img.src = objectUrl;
+  });
+}
 
 /* --------------------------------- totals --------------------------------- */
 
@@ -157,7 +209,14 @@ function UpiQr({ upiUrl }: { upiUrl: string }) {
 
 /* -------------------------------- component ------------------------------- */
 
-export default function InvoicePreview({ state }: { state: InvoiceState }) {
+export default function InvoicePreview({
+  state,
+  onChange,
+}: {
+  state: InvoiceState;
+  /** Optional. When provided, "Remove logo" / "Remove signature" buttons appear under the preview. */
+  onChange?: (patch: Partial<InvoiceState>) => void;
+}) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const [wrapW, setWrapW] = useState(0);
@@ -236,6 +295,20 @@ export default function InvoicePreview({ state }: { state: InvoiceState }) {
 
   const muted = (text: string) => <span style={{ opacity: 0.5 }}>{text}</span>;
 
+  const hasLogo = !!state.logoDataUrl;
+  const hasSignature = !!state.signatureDataUrl;
+
+  const removeBtnStyle: React.CSSProperties = {
+    border: "1px solid #FCA5A5",
+    background: "#FEF2F2",
+    color: "#B91C1C",
+    borderRadius: 8,
+    padding: "8px 12px",
+    fontSize: 12,
+    fontWeight: 600,
+    cursor: "pointer",
+  };
+
   return (
     <div>
       {/* Zoom controls */}
@@ -295,13 +368,36 @@ export default function InvoicePreview({ state }: { state: InvoiceState }) {
             {/* Header */}
             <header className="flex items-center justify-between gap-6 px-10 py-8" style={headerStyle}>
               <div className="flex min-w-0 items-center gap-4">
-                {opt.showLogo && state.logoDataUrl && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={state.logoDataUrl}
-                    alt=""
-                    className="h-16 w-16 shrink-0 rounded-lg bg-white object-contain p-1"
-                  />
+                {opt.showLogo && hasLogo && (
+                  <div
+                    style={{
+                      flexShrink: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      height: LOGO_MAX_H + 8,
+                      maxWidth: LOGO_MAX_W + 8,
+                      padding: 4,
+                      boxSizing: "border-box",
+                      overflow: "hidden",
+                      borderRadius: 8,
+                      background: "#fff",
+                    }}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={state.logoDataUrl as string}
+                      alt=""
+                      style={{
+                        display: "block",
+                        width: "auto",
+                        height: "auto",
+                        maxWidth: LOGO_MAX_W,
+                        maxHeight: LOGO_MAX_H,
+                        objectFit: "contain",
+                      }}
+                    />
+                  </div>
                 )}
                 <div className="min-w-0">
                   <div className="break-words text-[22px] font-bold leading-tight">
@@ -329,7 +425,7 @@ export default function InvoicePreview({ state }: { state: InvoiceState }) {
 
             <main className="flex-1 px-10 pb-6 pt-7">
               {/* Meta strip */}
-              <div 
+              <div
                 className="grid grid-cols-4 gap-4 rounded-xl px-5 py-4 mt-5"
                 style={{ background: `${accent}0F`, border: `1px solid ${accent}26` }}
               >
@@ -531,11 +627,30 @@ export default function InvoicePreview({ state }: { state: InvoiceState }) {
               {/* Signature */}
               {opt.showSignature && (
                 <div className="mt-8 flex justify-end">
-                  <div className="w-56 text-center">
-                    <div className="flex h-16 items-end justify-center">
-                      {state.signatureDataUrl && (
+                  <div style={{ width: 224, textAlign: "center" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-end",
+                        justifyContent: "center",
+                        height: SIGN_MAX_H,
+                        overflow: "hidden",
+                      }}
+                    >
+                      {hasSignature && (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={state.signatureDataUrl} alt="" className="max-h-16 max-w-full object-contain" />
+                        <img
+                          src={state.signatureDataUrl as string}
+                          alt=""
+                          style={{
+                            display: "block",
+                            width: "auto",
+                            height: "auto",
+                            maxWidth: SIGN_MAX_W,
+                            maxHeight: SIGN_MAX_H,
+                            objectFit: "contain",
+                          }}
+                        />
                       )}
                     </div>
                     <div className="mt-1 border-t border-gray-400 pt-1 text-xs text-gray-600">{L.sign}</div>
@@ -554,6 +669,30 @@ export default function InvoicePreview({ state }: { state: InvoiceState }) {
           </div>
         </div>
       </div>
+
+      {/* Remove buttons (not part of the printed invoice) */}
+      {onChange && (hasLogo || hasSignature) && (
+        <div className="no-print mt-3 flex flex-wrap items-center justify-center gap-2">
+          {hasLogo && (
+            <button
+              type="button"
+              style={removeBtnStyle}
+              onClick={() => onChange({ logoDataUrl: "" } as Partial<InvoiceState>)}
+            >
+              ✕ Remove logo
+            </button>
+          )}
+          {hasSignature && (
+            <button
+              type="button"
+              style={removeBtnStyle}
+              onClick={() => onChange({ signatureDataUrl: "" } as Partial<InvoiceState>)}
+            >
+              ✕ Remove signature
+            </button>
+          )}
+        </div>
+      )}
 
       <p className="no-print mt-3 text-center text-[11px] text-gray-500">
         Live preview. Tap + to zoom, or double-tap the invoice.

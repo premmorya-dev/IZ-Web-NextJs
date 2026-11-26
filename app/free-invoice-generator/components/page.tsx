@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import InvoiceGeneratorHero from "./InvoiceGeneratorHero";
-import InvoiceToolSection from "./InvoiceToolSection";
+import InvoiceToolSection2 from "./invoiceToolSection2";
 import HowItWorksSection from "./HowItWorksSection";
 import FeaturesGrid from "./FeaturesGrid";
 import IndustriesSection from "./IndustriesSection";
@@ -80,7 +80,7 @@ export default function FreeInvoiceGeneratorPage() {
 
       <main className="izy-invoice-landing bg-[#0A0E1A]">
         <InvoiceGeneratorHero />
-        <InvoiceToolSection />
+        <InvoiceToolSection2 />
         <TestimonialsSection />
         <HowItWorksSection />
         <FeaturesGrid />

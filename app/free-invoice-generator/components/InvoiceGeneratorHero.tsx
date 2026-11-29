@@ -178,7 +178,7 @@ export default function InvoiceGeneratorHero() {
               onMouseLeave={() => setHovering(false)}
               onClick={() => {
                 (window as any).dataLayer = (window as any).dataLayer || [];
-                (window as any).dataLayer.push({ event: "create_invoice_click" });
+                (window as any).dataLayer.push({ event: "click_create_invoice_btn" });
               }}
             >
               Create My Invoice Free

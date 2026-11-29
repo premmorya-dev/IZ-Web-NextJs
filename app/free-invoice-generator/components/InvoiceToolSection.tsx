@@ -203,6 +203,13 @@ export default function InvoiceToolSection() {
 
   /* ----------------------------- state mutators ----------------------------- */
 
+  // Google Ads events: each fires only once per invoice session
+  const fireOnce = (event: string, extra: Record<string, unknown> = {}) => {
+    if (firedSteps.current.has(event)) return;
+    firedSteps.current.add(event);
+    track(event, extra);
+  };
+
   const mutate = (fn: (prev: InvoiceState) => InvoiceState) => {
     if (!started.current) {
       started.current = true;
@@ -281,7 +288,7 @@ export default function InvoiceToolSection() {
 
   // Jump to the live invoice preview (switches to the preview tab on mobile)
   const handleViewInvoice = () => {
-    track("view_invoice_click", { invoice_ready: ready });
+    fireOnce("view_invoice", { invoice_ready: ready });
     setMobileView("preview");
     setTimeout(() => previewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   };
@@ -289,7 +296,24 @@ export default function InvoiceToolSection() {
   // Main CTA: straight to the register page, nothing in between
   const handleDownload = () => {
     track("download_pdf_click", { invoice_ready: ready });
-    window.location.href = "/register";
+    // Fires on every click. We wait for GTM to finish (max 500ms) before leaving the page,
+    // so the Google Ads tag is never cut off by the redirect.
+    let done = false;
+    const go = () => {
+      if (done) return;
+      done = true;
+      window.location.href = "/register";
+    };
+    if (typeof window === "undefined") return go();
+    const w = window as unknown as { dataLayer?: unknown[] };
+    w.dataLayer = w.dataLayer || [];
+    w.dataLayer.push({
+      event: "download_invoice_pdf",
+      invoice_ready: ready,
+      eventCallback: go,
+      eventTimeout: 500,
+    });
+    setTimeout(go, 500);
   };
 
   const goRegister = () => {
@@ -379,7 +403,10 @@ export default function InvoiceToolSection() {
             <button
               key={v}
               type="button"
-              onClick={() => setMobileView(v)}
+              onClick={() => {
+                setMobileView(v);
+                if (v === "preview") fireOnce("view_invoice", { invoice_ready: ready });
+              }}
               aria-pressed={mobileView === v}
               className={`flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium leading-5 tracking-[0.02em] transition-colors ${
                 mobileView === v
@@ -397,6 +424,10 @@ export default function InvoiceToolSection() {
             {/* ------------------------------ Form ------------------------------ */}
             <div
               className={`${mobileView === "preview" ? "hidden" : "block"} no-print min-w-0 space-y-8 border-b border-white/10 p-4 sm:p-8 lg:block lg:border-b-0 lg:border-r`}
+              onFocusCapture={(e) => {
+                const tag = (e.target as HTMLElement).tagName;
+                if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") fireOnce("start_invoicing");
+              }}
             >
               {nudge && (
                 <div

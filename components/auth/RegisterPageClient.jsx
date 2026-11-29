@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -46,6 +46,35 @@ export function RegisterPageInner() {
     window.dataLayer = window.dataLayer || [];
     window.dataLayer.push({ event: eventName, ...extra });
   };
+
+  // start_registration fires only ONCE per page visit, no matter how many
+  // fields the user touches or how many times they click the Google button.
+  const registrationStarted = useRef(false);
+  const startRegistration = (method) => {
+    if (registrationStarted.current) return;
+    registrationStarted.current = true;
+    pushAnalyticsEvent("start_registration", { method });
+  };
+
+  // Fires an event, then redirects only after GTM has finished running its tags
+  // (max 500ms), so the Google Ads conversion is never cut off by the redirect.
+  const pushThenRedirect = (eventName, extra, url) => {
+    let done = false;
+    const go = () => {
+      if (done) return;
+      done = true;
+      if (url) window.location.href = url;
+    };
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({
+      event: eventName,
+      ...extra,
+      eventCallback: go,
+      eventTimeout: 500,
+    });
+    setTimeout(go, 500);
+  };
+
   useEffect(() => {
     pushAnalyticsEvent("register_click");
   }, []);
@@ -89,12 +118,19 @@ const handleGoogleToken = async (accessToken) => {
       return;
     }
 
-    pushAnalyticsEvent("signup_success", {
-      method: "google",
-      is_new_user: data.data.is_new_user,
-    });
+    const redirectUrl = data?.data?.url;
 
-    if (data?.data?.url) window.location.href = data.data.url;
+    // Only a brand-new Google user counts as a signup conversion.
+    // An existing user who just logs in with Google is NOT a new registration.
+    if (data?.data?.is_new_user === false) {
+      pushThenRedirect("login_success", { method: "google" }, redirectUrl);
+    } else {
+      pushThenRedirect(
+        "signup_success",
+        { method: "google", is_new_user: data?.data?.is_new_user },
+        redirectUrl,
+      );
+    }
   } catch (error) {
     console.error(error);
     setErrors({ general: "Something went wrong on our end. Please try again." });
@@ -160,12 +196,7 @@ const handleGoogleToken = async (accessToken) => {
       }
 
       // ✅ Fire the conversion event only on a real, successful signup
-      pushAnalyticsEvent("signup_success");
-
-      const redirectUrl = data?.data?.url;
-      if (redirectUrl) {
-        window.location.href = redirectUrl;
-      }
+      pushThenRedirect("signup_success", { method: "email" }, data?.data?.url);
     } catch (error) {
       console.error(error);
       setErrors({
@@ -282,7 +313,10 @@ const handleGoogleToken = async (accessToken) => {
           disabled={loading}
           onToken={handleGoogleToken}
           onError={() => setErrors({ general: "Google sign-in was cancelled or failed." })}
-          onClick={() => pushAnalyticsEvent("google_signup_click")}
+          onClick={() => {
+            startRegistration("google");
+            pushAnalyticsEvent("google_signup_click");
+          }}
         />
 
         <div className="my-6 flex items-center gap-3">
@@ -294,7 +328,17 @@ const handleGoogleToken = async (accessToken) => {
         </div>
 
 
-          <form className="space-y-5" onSubmit={handleSubmit} noValidate>
+          <form
+            className="space-y-5"
+            onSubmit={handleSubmit}
+            noValidate
+            onFocusCapture={(e) => {
+              const tag = e.target?.tagName;
+              if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+                startRegistration("email");
+              }
+            }}
+          >
             <div className="grid gap-5 sm:grid-cols-2">
               {fields.slice(0, 2).map((field) => (
                 <FormField

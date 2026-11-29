@@ -14,6 +14,7 @@ import type { InvoiceState } from "./invoiceTypes";
  * - Logo & signature images are size-capped with INLINE styles (no Tailwind
  *   dependency), so a huge upload can never stretch the invoice.
  * - Pass `onChange` to enable the "Remove logo / Remove signature" buttons.
+ * - HSN/SAC column is shown for every item (read from item.extra.hsn).
  */
 
 export const INVOICE_PAGE_WIDTH = 794;
@@ -175,7 +176,7 @@ function amountInWords(amount: number) {
 const LABELS = {
   English: {
     invoice: "INVOICE", from: "From", billTo: "Bill to", invoiceNo: "Invoice no.", date: "Issue date",
-    due: "Due date", status: "Status", desc: "Description", qty: "Qty", rate: "Rate", discount: "Disc.",
+    due: "Due date", status: "Status", desc: "Description", hsn: "HSN/SAC", qty: "Qty", rate: "Rate", discount: "Disc.",
     tax: "Tax", amount: "Amount", subtotal: "Subtotal", discountLbl: "Discount", cgst: "CGST", sgst: "SGST",
     igst: "IGST", shipping: "Shipping", other: "Other charges", roundOff: "Round off", total: "Total",
     paid: "Paid", balance: "Balance due", notes: "Notes", terms: "Terms & conditions",
@@ -186,7 +187,7 @@ const LABELS = {
   },
   Hindi: {
     invoice: "इनवॉइस", from: "विक्रेता", billTo: "ग्राहक", invoiceNo: "इनवॉइस नं.", date: "दिनांक",
-    due: "देय तिथि", status: "स्थिति", desc: "विवरण", qty: "मात्रा", rate: "दर", discount: "छूट",
+    due: "देय तिथि", status: "स्थिति", desc: "विवरण", hsn: "HSN/SAC", qty: "मात्रा", rate: "दर", discount: "छूट",
     tax: "कर", amount: "राशि", subtotal: "उप-योग", discountLbl: "कुल छूट", cgst: "CGST", sgst: "SGST",
     igst: "IGST", shipping: "शिपिंग", other: "अन्य शुल्क", roundOff: "राउंड ऑफ", total: "कुल राशि",
     paid: "भुगतान किया", balance: "बकाया राशि", notes: "नोट्स", terms: "नियम व शर्तें",
@@ -482,6 +483,7 @@ export default function InvoicePreview({
                   <tr style={thStyle} className="text-left text-xs font-semibold">
                     <th className="w-9 px-3 py-2.5">#</th>
                     <th className="px-3 py-2.5">{L.desc}</th>
+                    <th className="w-24 px-3 py-2.5">{L.hsn}</th>
                     {customCols.map((c) => (
                       <th key={c.id} className="px-3 py-2.5">
                         {c.label}
@@ -511,6 +513,7 @@ export default function InvoicePreview({
                         <td className="whitespace-pre-line break-words px-3 py-3 font-medium">
                           {item.description || muted(L.placeholderItem)}
                         </td>
+                        <td className="whitespace-nowrap px-3 py-3">{item.extra?.hsn || muted("—")}</td>
                         {customCols.map((c) => (
                           <td key={c.id} className="px-3 py-3">
                             {item.extra[c.id] || ""}

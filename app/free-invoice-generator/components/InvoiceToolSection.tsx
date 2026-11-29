@@ -38,6 +38,10 @@ import {
  *     needed. If the invoice is still empty it guides the user instead.
  *  7. Extra GTM events (invoice_start, invoice_step_*, invoice_ready, ...) so
  *     you can see EXACTLY where people drop off. `download_pdf_click` is kept.
+ *
+ * Latest changes:
+ *  - HSN/SAC is now a required field on every item (stored in item.extra.hsn).
+ *  - Due date and Currency moved into "Optional extras" (currency defaults to INR).
  */
 
 const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED"];
@@ -96,7 +100,9 @@ function makeMoney(currency: string) {
   return (n: number) => fmt.format(n || 0);
 }
 
-const isItemFilled = (i: InvoiceState["items"][number]) => i.description.trim() !== "" && (i.rate || 0) > 0;
+// HSN/SAC is mandatory for every item (kept in item.extra.hsn)
+const isItemFilled = (i: InvoiceState["items"][number]) =>
+  i.description.trim() !== "" && (i.rate || 0) > 0 && (i.extra?.hsn || "").trim() !== "";
 
 /* -------------------------------- component ------------------------------- */
 
@@ -116,6 +122,7 @@ export default function InvoiceToolSection() {
   const step1Ref = useRef<HTMLDivElement>(null);
   const step2Ref = useRef<HTMLDivElement>(null);
   const step3Ref = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
 
   // Restore shared link (?draft=...) first, else the local draft. Client only, once.
   useEffect(() => {
@@ -270,6 +277,13 @@ export default function InvoiceToolSection() {
   const scrollTo = (ref: React.RefObject<HTMLDivElement | null>) => {
     setMobileView("edit");
     setTimeout(() => ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
+
+  // Jump to the live invoice preview (switches to the preview tab on mobile)
+  const handleViewInvoice = () => {
+    track("view_invoice_click", { invoice_ready: ready });
+    setMobileView("preview");
+    setTimeout(() => previewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   };
 
   // Main CTA: straight to the register page, nothing in between
@@ -429,7 +443,7 @@ export default function InvoiceToolSection() {
                     </div>
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
                     <TextField
                       label="Invoice no."
                       value={state.invoiceNumber}
@@ -440,12 +454,6 @@ export default function InvoiceToolSection() {
                       type="date"
                       value={state.invoiceDate}
                       onChange={(v) => patch({ invoiceDate: v })}
-                    />
-                    <TextField
-                      label="Due date"
-                      type="date"
-                      value={state.dueDate}
-                      onChange={(v) => patch({ dueDate: v })}
                     />
                   </div>
 
@@ -498,13 +506,7 @@ export default function InvoiceToolSection() {
               <div ref={step2Ref} className="scroll-mt-24">
                 <StepTitle n={2} title="What are you billing for?" done={step2Done} />
                 <div className="mt-4 space-y-4">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <SelectField
-                      label="Currency"
-                      value={state.currency}
-                      options={CURRENCIES}
-                      onChange={(v) => patch({ currency: v })}
-                    />
+                  <div className="grid gap-3">
                     <SelectField
                       label="GST"
                       value={state.gstMode}
@@ -541,6 +543,25 @@ export default function InvoiceToolSection() {
                             </button>
                           )}
                         </div>
+
+                        <label className="mt-2 block">
+                          <span className="mb-1 block text-[11px] text-white/60">
+                            HSN / SAC code <span className="text-amber-300">*</span>
+                          </span>
+                          <input
+                            value={item.extra?.hsn || ""}
+                            onChange={(e) =>
+                              updateItem(item.id, {
+                                extra: { ...item.extra, hsn: e.target.value.replace(/[^\d]/g, "").slice(0, 8) },
+                              })
+                            }
+                            inputMode="numeric"
+                            required
+                            placeholder="e.g. 998314"
+                            aria-label={`Item ${index + 1} HSN or SAC code`}
+                            className="w-full min-w-0 rounded-md border border-white/10 bg-white/[0.06] px-2 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-cyan-400/60 focus:outline-none"
+                          />
+                        </label>
 
                         <div
                           className={`mt-2 grid gap-2 ${
@@ -667,6 +688,13 @@ export default function InvoiceToolSection() {
                 <div className="mt-4 space-y-3">
                   <button
                     type="button"
+                    onClick={handleViewInvoice}
+                    className="w-full rounded-xl border border-cyan-400/60 bg-cyan-400/10 px-6 py-4 text-base font-semibold text-cyan-200 transition-transform hover:scale-[1.01] hover:bg-cyan-400/15"
+                  >
+                    View Invoice
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleDownload}
                     className="w-full rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 px-6 py-4 text-base font-semibold text-[#0A0E1A] shadow-lg shadow-cyan-500/10 transition-transform hover:scale-[1.01]"
                   >
@@ -681,6 +709,23 @@ export default function InvoiceToolSection() {
               {/* Optional extras */}
               <div className="space-y-3 border-t border-white/10 pt-6">
                 <h3 className="text-xs font-medium text-white/50">Optional extras</h3>
+
+                <Details title="Due date & currency" hint="Currency is INR by default">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <TextField
+                      label="Due date"
+                      type="date"
+                      value={state.dueDate}
+                      onChange={(v) => patch({ dueDate: v })}
+                    />
+                    <SelectField
+                      label="Currency"
+                      value={state.currency}
+                      options={CURRENCIES}
+                      onChange={(v) => patch({ currency: v })}
+                    />
+                  </div>
+                </Details>
 
                 <Details title="Payment details & UPI QR" hint="Get paid faster">
                   <div className="grid gap-3 sm:grid-cols-2">
@@ -849,7 +894,8 @@ export default function InvoiceToolSection() {
 
             {/* ------------------------------ Preview ------------------------------ */}
             <div
-              className={`${mobileView === "edit" ? "hidden" : "block"} min-w-0 overflow-hidden bg-gray-100 p-3 sm:p-6 lg:block lg:overflow-x-auto`}
+              ref={previewRef}
+              className={`${mobileView === "edit" ? "hidden" : "block"} scroll-mt-4 min-w-0 overflow-hidden bg-gray-100 p-3 sm:p-6 lg:block lg:overflow-x-auto`}
               style={{ color: "black" }}
             >
               <div className="lg:sticky lg:top-4">

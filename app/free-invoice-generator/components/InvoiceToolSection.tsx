@@ -44,9 +44,10 @@ const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED"];
 const LANGUAGES = ["English", "Hindi"];
 const FONTS = ["Space Grotesk", "Inter", "IBM Plex Mono", "Georgia", "Arial"];
 const TEMPLATES: { id: TemplateId; label: string; color: string }[] = [
+   { id: "minimal", label: "Minimal", color: "#0E7490" },
   { id: "premium", label: "Premium", color: "#4338CA" },
   { id: "modern", label: "Modern", color: "#2563EB" },
-  { id: "minimal", label: "Minimal", color: "#0E7490" },
+ 
 ];
 
 /* --------------------------------- helpers -------------------------------- */

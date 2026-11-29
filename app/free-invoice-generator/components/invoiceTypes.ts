@@ -3,7 +3,7 @@
 
 export type GstMode = "intra" | "inter" | "none";
 export type PaymentStatus = "unpaid" | "partial" | "paid";
-export type TemplateId = "premium" | "modern" | "minimal";
+export type TemplateId = "minimal" | "modern" | "premium";
 export type RecurringFrequency = "none" | "weekly" | "monthly" | "quarterly" | "yearly";
 
 export interface PartyInfo {

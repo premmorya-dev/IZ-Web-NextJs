@@ -60,7 +60,7 @@ export function createDefaultInvoiceState(): InvoiceState {
     recurring: { enabled: false, frequency: "none", nextRunDate: "" },
     customFields: [],
 
-    design: { template: "premium", accentColor: "#4338CA", fontFamily: "Space Grotesk" },
+    design: { template: "minimal", accentColor: "#4338CA", fontFamily: "Space Grotesk" },
     optional: {
       showLogo: true,
       showSignature: true,

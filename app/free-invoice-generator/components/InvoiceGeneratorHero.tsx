@@ -237,7 +237,7 @@ export default function InvoiceGeneratorHero() {
             GST Compliant · UPI QR · Pro PDFs
           </div>
 
-          <RotatingHeadline />
+          <Headline />
 
           <p style={styles.sub}>
             Add your items and GST and totals calculate automatically. Preview a client-ready invoice,
@@ -261,18 +261,6 @@ export default function InvoiceGeneratorHero() {
             </button>
             <p style={styles.ctaNote}>Takes under a minute · No signup needed to try it</p>
           </div>
-
- <ul style={styles.trustList}>
-            <li style={styles.trustItem}>
-              <CheckIcon /> No credit card required
-            </li>
-            <li style={styles.trustItem}>
-              <CheckIcon /> Free forever plan
-            </li>
-            <li style={styles.trustItem}>
-              <CheckIcon /> GST &amp; HSN ready
-            </li>
-          </ul>
 
           {/* Top features: tiny chips, visible without scrolling */}
           <div style={styles.chipsBlock}>
@@ -303,7 +291,17 @@ export default function InvoiceGeneratorHero() {
             </div>
           </div>
 
-         
+          <ul style={styles.trustList}>
+            <li style={styles.trustItem}>
+              <CheckIcon /> No credit card required
+            </li>
+            <li style={styles.trustItem}>
+              <CheckIcon /> Free forever plan
+            </li>
+            <li style={styles.trustItem}>
+              <CheckIcon /> GST &amp; HSN ready
+            </li>
+          </ul>
         </div>
 
         {/* Product visual */}
@@ -327,95 +325,42 @@ export default function InvoiceGeneratorHero() {
   );
 }
 
-/* ------------------------- Rotating animated headline ------------------------- */
+/* ------------------------------ Headline ------------------------------ */
 
-// [text, highlighted?] segments. Each is ~35 characters so it fits in 3 lines on phones and 2 lines on desktop.
-const HEADLINES: [string, boolean][][] = [
-  [
-    ["Send Your First ", false],
-    ["GST Invoice", true],
-    [" in the Next in 60 Seconds", false],
-  ],
-  [
-    ["Get Paid Faster", true],
-    [" with UPI QR Invoices", false],
-  ],
-  [
-    ["Stop Chasing. ", false],
-    ["Let Reminders Work.", true],
-  ],
+// Single fixed headline (matches the ad message). Words reveal once on page load;
+// set ANIMATE_HEADLINE to false for plain static text.
+const ANIMATE_HEADLINE = true;
+
+const HEADLINE: { t: string; hl: boolean }[] = [
+  { t: "Send", hl: false },
+  { t: "Your", hl: false },
+  { t: "First", hl: false },
+  { t: "GST", hl: true },
+  { t: "Invoice", hl: true },
+  { t: "in", hl: false },
+  { t: "the", hl: false },
+  { t: "Next", hl: false },
+  { t: "60", hl: false },
+  { t: "Seconds", hl: false },
 ];
 
-const HOLD_MS = 6000; // time each headline stays
-const LEAVE_MS = 1000; // fade-out before the next one types in
-
-function toWords(segments: [string, boolean][]) {
-  const out: { t: string; hl: boolean }[] = [];
-  segments.forEach(([text, hl]) => {
-    text
-      .split(" ")
-      .filter(Boolean)
-      .forEach((t) => out.push({ t, hl }));
-  });
-  return out;
-}
-
-function RotatingHeadline() {
-  const [index, setIndex] = useState(0);
-  const [cycle, setCycle] = useState(0); // bumps on every change so the word animation restarts
-  const [leaving, setLeaving] = useState(false);
-
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    let leaveTimer: ReturnType<typeof setTimeout> | undefined;
-    const tick = setInterval(() => {
-      setLeaving(true);
-      leaveTimer = setTimeout(() => {
-        setIndex((i) => (i + 1) % HEADLINES.length);
-        setCycle((c) => c + 1);
-        setLeaving(false);
-      }, LEAVE_MS);
-    }, HOLD_MS);
-    return () => {
-      clearInterval(tick);
-      clearTimeout(leaveTimer);
-    };
-  }, []);
-
+function Headline() {
   return (
-    // All headlines sit in the same grid cell, so the box is as tall as the tallest one
-    // and nothing below it ever jumps when the text changes.
-    <h1 style={{ ...styles.h1, display: "grid" }}>
-      {HEADLINES.map((segments, i) => {
-        const active = i === index;
-        return (
+    <h1 style={styles.h1}>
+      {HEADLINE.map((w, i) => (
+        <Fragment key={i}>
           <span
-            key={i}
-            aria-hidden={!active}
+            className={ANIMATE_HEADLINE ? "izy-word" : undefined}
             style={{
-              gridArea: "1 / 1",
-              visibility: active ? "visible" : "hidden",
-              opacity: active && leaving ? 0 : 1,
-              transition: `opacity ${LEAVE_MS}ms ease`,
+              display: "inline-block",
+              animationDelay: `${i * 70}ms`,
+              ...(w.hl ? styles.gradientText : null),
             }}
           >
-            {toWords(segments).map((w, wi) => (
-              <Fragment key={active ? `a${cycle}-${wi}` : `i-${wi}`}>
-                <span
-                  className={active ? "izy-word" : undefined}
-                  style={{
-                    display: "inline-block",
-                    animationDelay: `${wi * 200}ms`,
-                    ...(w.hl ? styles.gradientText : null),
-                  }}
-                >
-                  {w.t}
-                </span>{" "}
-              </Fragment>
-            ))}
-          </span>
-        );
-      })}
+            {w.t}
+          </span>{" "}
+        </Fragment>
+      ))}
     </h1>
   );
 }

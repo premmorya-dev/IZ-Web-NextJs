@@ -308,7 +308,7 @@ function FloatingChip({ icon: Icon, label, position, initial, delay }) {
       <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 text-primary-light">
         <Icon className="h-4 w-4" aria-hidden="true" />
       </span>
-      {label}
+     <span className="text-primary">{label}</span> 
     </motion.div>
   );
 }

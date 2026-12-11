@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import InvoicePreview from "./InvoicePreview";
 import type {
   CustomColumn,
@@ -24,34 +25,28 @@ import {
 /**
  * Invoicezy – landing page invoice builder (conversion-optimised)
  *
- * What changed vs. the old version (and why):
- *  1. 4 hidden tabs  ->  ONE scrolling flow with 3 clear steps
- *     (Who → What → Download). Users always see what to do next.
- *  2. Only the essentials are visible. GSTIN, address, logo, payment, notes,
- *     design etc. live inside "optional" sections, so the form looks short.
- *  3. Live progress + sticky bottom bar with the running total and the main CTA,
- *     so the "Download PDF" button is always one tap away.
- *  4. Mobile: Edit / Preview switch (preview no longer sits miles below the form).
- *  5. Number inputs fixed (no more "0" stuck in the field, decimals work).
- *  6. The CTA no longer throws people straight to /register. It first shows a
- *     short "your invoice is ready" screen that explains why a free account is
- *     needed. If the invoice is still empty it guides the user instead.
- *  7. Extra GTM events (invoice_start, invoice_step_*, invoice_ready, ...) so
- *     you can see EXACTLY where people drop off. `download_pdf_click` is kept.
+ * - ONE scrolling flow with 3 clear steps (Who → What → Download).
+ * - Only the essentials are visible; the rest lives in "optional" sections.
+ * - Sticky bottom bar with the running total and the main CTA.
+ * - HSN/SAC is required on every item (stored in item.extra.hsn).
+ * - Due date and Currency live in "Optional extras" (currency defaults to INR).
  *
- * Latest changes:
- *  - HSN/SAC is now a required field on every item (stored in item.extra.hsn).
- *  - Due date and Currency moved into "Optional extras" (currency defaults to INR).
+ * Latest change:
+ *  - The invoice preview is now a MODAL (popup) on every screen size.
+ *    The form is always visible and never gets hidden or swapped out, so a
+ *    non-technical customer can never feel that "my details disappeared".
+ *    Closing the modal returns to exactly the same form, nothing lost.
+ *    (The old mobile "Fill details / See invoice" tab switch and the inline
+ *    preview column are removed.)
  */
 
 const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED"];
 const LANGUAGES = ["English", "Hindi"];
 const FONTS = ["Space Grotesk", "Inter", "IBM Plex Mono", "Georgia", "Arial"];
 const TEMPLATES: { id: TemplateId; label: string; color: string }[] = [
-   { id: "minimal", label: "Minimal", color: "#0E7490" },
+  { id: "minimal", label: "Minimal", color: "#0E7490" },
   { id: "premium", label: "Premium", color: "#4338CA" },
   { id: "modern", label: "Modern", color: "#2563EB" },
- 
 ];
 
 /* --------------------------------- helpers -------------------------------- */
@@ -108,7 +103,7 @@ const isItemFilled = (i: InvoiceState["items"][number]) =>
 
 export default function InvoiceToolSection() {
   const [state, setState] = useState<InvoiceState>(createDefaultInvoiceState);
-  const [mobileView, setMobileView] = useState<"edit" | "preview">("edit");
+  const [showPreview, setShowPreview] = useState(false);
   const [showGate, setShowGate] = useState(false);
   const [nudge, setNudge] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -122,7 +117,6 @@ export default function InvoiceToolSection() {
   const step1Ref = useRef<HTMLDivElement>(null);
   const step2Ref = useRef<HTMLDivElement>(null);
   const step3Ref = useRef<HTMLDivElement>(null);
-  const previewRef = useRef<HTMLDivElement>(null);
 
   // Restore shared link (?draft=...) first, else the local draft. Client only, once.
   useEffect(() => {
@@ -175,6 +169,19 @@ export default function InvoiceToolSection() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [showGate]);
+
+  // Preview modal: close with Escape, and stop the page behind from scrolling
+  useEffect(() => {
+    if (!showPreview) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setShowPreview(false);
+    window.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [showPreview]);
 
   const totals = useMemo(() => calculateTotals(state), [state]);
   const money = useMemo(() => makeMoney(state.currency), [state.currency]);
@@ -282,15 +289,13 @@ export default function InvoiceToolSection() {
   };
 
   const scrollTo = (ref: React.RefObject<HTMLDivElement | null>) => {
-    setMobileView("edit");
     setTimeout(() => ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
 
-  // Jump to the live invoice preview (switches to the preview tab on mobile)
+  // Open the live invoice preview in a modal (the form stays untouched behind it)
   const handleViewInvoice = () => {
     fireOnce("view_invoice", { invoice_ready: ready });
-    setMobileView("preview");
-    setTimeout(() => previewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+    setShowPreview(true);
   };
 
   // Main CTA: straight to the register page, nothing in between
@@ -358,7 +363,7 @@ export default function InvoiceToolSection() {
         }
       `}</style>
 
-      <div className="mx-auto max-w-6xl">
+      <div className="mx-auto max-w-3xl">
         {/* Header + progress */}
         <div className="no-print mb-5 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -397,550 +402,503 @@ export default function InvoiceToolSection() {
           </ol>
         </div>
 
-        {/* Mobile: Edit / Preview switch */}
-        <div className="no-print mb-4 grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] p-1.5 lg:hidden">
-          {(["edit", "preview"] as const).map((v) => (
-            <button
-              key={v}
-              type="button"
-              onClick={() => {
-                setMobileView(v);
-                if (v === "preview") fireOnce("view_invoice", { invoice_ready: ready });
-              }}
-              aria-pressed={mobileView === v}
-              className={`flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium leading-5 tracking-[0.02em] transition-colors ${
-                mobileView === v
-                  ? "bg-gradient-to-r from-cyan-400 to-violet-500 text-[#0A0E1A]"
-                  : "text-white/70"
-              }`}
-            >
-              {v === "edit" ? "Fill details" : "See invoice"}
-            </button>
-          ))}
-        </div>
-
         <div className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03] backdrop-blur-sm">
-          <div className="grid gap-0 lg:grid-cols-2">
-            {/* ------------------------------ Form ------------------------------ */}
-            <div
-              className={`${mobileView === "preview" ? "hidden" : "block"} no-print min-w-0 space-y-8 border-b border-white/10 p-4 sm:p-8 lg:block lg:border-b-0 lg:border-r`}
-              onFocusCapture={(e) => {
-                const tag = (e.target as HTMLElement).tagName;
-                if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") fireOnce("start_invoicing");
-              }}
-            >
-              {nudge && (
-                <div
-                  role="alert"
-                  className="rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-sm text-amber-200"
-                >
-                  {nudge}
-                </div>
-              )}
-
-              {/* STEP 1 */}
-              <div ref={step1Ref} className="scroll-mt-24">
-                <StepTitle n={1} title="Who is this invoice for?" done={step1Done} />
-                <div className="mt-4 space-y-5">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="space-y-3">
-                      <TextField
-                        label="Your business name"
-                        value={state.seller.name}
-                        onChange={(v) => patch({ seller: { ...state.seller, name: v } })}
-                        placeholder="e.g. Sharma Enterprises"
-                        autoComplete="organization"
-                      />
-                      <TextArea
-                        label="Your address"
-                        value={state.seller.address}
-                        onChange={(v) => patch({ seller: { ...state.seller, address: v } })}
-                        rows={2}
-                      />
-                    </div>
-                    <div className="space-y-3">
-                      <TextField
-                        label="Client name"
-                        value={state.buyer.name}
-                        onChange={(v) => patch({ buyer: { ...state.buyer, name: v } })}
-                        placeholder="e.g. Verma Traders"
-                      />
-                      <TextArea
-                        label="Client address"
-                        value={state.buyer.address}
-                        onChange={(v) => patch({ buyer: { ...state.buyer, address: v } })}
-                        rows={2}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <TextField
-                      label="Invoice no."
-                      value={state.invoiceNumber}
-                      onChange={(v) => patch({ invoiceNumber: v })}
-                    />
-                    <TextField
-                      label="Invoice date"
-                      type="date"
-                      value={state.invoiceDate}
-                      onChange={(v) => patch({ invoiceDate: v })}
-                    />
-                  </div>
-
-                  <Details title="More business & client details" hint="GSTIN, logo, contact">
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <TextField
-                        label="Your GSTIN"
-                        value={state.seller.gstin}
-                        onChange={(v) => patch({ seller: { ...state.seller, gstin: v } })}
-                        placeholder="22AAAAA0000A1Z5"
-                      />
-                      <TextField
-                        label="Client GSTIN"
-                        value={state.buyer.gstin}
-                        onChange={(v) => patch({ buyer: { ...state.buyer, gstin: v } })}
-                      />
-                      <TextField
-                        label="Your email"
-                        type="email"
-                        value={state.seller.email}
-                        onChange={(v) => patch({ seller: { ...state.seller, email: v } })}
-                        placeholder="you@business.com"
-                      />
-                      <TextField
-                        label="Your phone"
-                        type="tel"
-                        value={state.seller.phone}
-                        onChange={(v) => patch({ seller: { ...state.seller, phone: v } })}
-                        placeholder="+91 98765 43210"
-                      />
-                      <TextField
-                        label="Client email"
-                        type="email"
-                        value={state.buyer.email}
-                        onChange={(v) => patch({ buyer: { ...state.buyer, email: v } })}
-                      />
-                      <TextField
-                        label="Client phone"
-                        type="tel"
-                        value={state.buyer.phone}
-                        onChange={(v) => patch({ buyer: { ...state.buyer, phone: v } })}
-                      />
-                    </div>
-                    <FileField label="Business logo" onChange={handleLogoUpload} preview={state.logoDataUrl} />
-                  </Details>
-                </div>
+          {/* ------------------------------ Form (always visible) ------------------------------ */}
+          <div
+            className="no-print min-w-0 space-y-8 p-4 sm:p-8"
+            onFocusCapture={(e) => {
+              const tag = (e.target as HTMLElement).tagName;
+              if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") fireOnce("start_invoicing");
+            }}
+          >
+            {nudge && (
+              <div
+                role="alert"
+                className="rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-sm text-amber-200"
+              >
+                {nudge}
               </div>
+            )}
 
-              {/* STEP 2 */}
-              <div ref={step2Ref} className="scroll-mt-24">
-                <StepTitle n={2} title="What are you billing for?" done={step2Done} />
-                <div className="mt-4 space-y-4">
-                  <div className="grid gap-3">
-                    <SelectField
-                      label="GST"
-                      value={state.gstMode}
-                      options={["intra", "inter", "none"]}
-                      labels={{
-                        intra: "Same state (CGST + SGST)",
-                        inter: "Other state (IGST)",
-                        none: "No GST",
-                      }}
-                      onChange={(v) => patch({ gstMode: v as InvoiceState["gstMode"] })}
-                    />
-                  </div>
-
+            {/* STEP 1 */}
+            <div ref={step1Ref} className="scroll-mt-24">
+              <StepTitle n={1} title="Who is this invoice for?" done={step1Done} />
+              <div className="mt-4 space-y-5">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-3">
-                    {state.items.map((item, index) => (
-                      <div key={item.id} className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
-                        <div className="flex gap-2">
-                          <input
-                            value={item.description}
-                            autoFocus={item.id === focusId}
-                            onChange={(e) => updateItem(item.id, { description: e.target.value })}
-                            placeholder={index === 0 ? "e.g. Website design" : "Item / service"}
-                            aria-label={`Item ${index + 1} description`}
-                            className="min-w-0 flex-1 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-cyan-400/60 focus:outline-none"
-                          />
-                          {state.items.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => removeItem(item.id)}
-                              aria-label={`Remove item ${index + 1}`}
-                              className="rounded-lg px-3 text-lg text-white/40 hover:bg-white/5 hover:text-white/80"
-                            >
-                              ×
-                            </button>
-                          )}
-                        </div>
-
-                        <label className="mt-2 block">
-                          <span className="mb-1 block text-[11px] text-white/60">
-                            HSN / SAC code <span className="text-amber-300">*</span>
-                          </span>
-                          <input
-                            value={item.extra?.hsn || ""}
-                            onChange={(e) =>
-                              updateItem(item.id, {
-                                extra: { ...item.extra, hsn: e.target.value.replace(/[^\d]/g, "").slice(0, 8) },
-                              })
-                            }
-                            inputMode="numeric"
-                            required
-                            placeholder="e.g. 998314"
-                            aria-label={`Item ${index + 1} HSN or SAC code`}
-                            className="w-full min-w-0 rounded-md border border-white/10 bg-white/[0.06] px-2 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-cyan-400/60 focus:outline-none"
-                          />
-                        </label>
-
-                        <div
-                          className={`mt-2 grid gap-2 ${
-                            state.gstMode === "none" ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-4"
-                          }`}
-                        >
-                          <NumField label="Qty" value={item.qty} onChange={(v) => updateItem(item.id, { qty: v })} />
-                          <NumField label="Rate" value={item.rate} onChange={(v) => updateItem(item.id, { rate: v })} />
-                          <NumField
-                            label="Discount %"
-                            value={item.discountPercent}
-                            onChange={(v) => updateItem(item.id, { discountPercent: v })}
-                          />
-                          {state.gstMode !== "none" && (
-                            <NumField
-                              label="Tax %"
-                              value={item.taxPercent}
-                              onChange={(v) => updateItem(item.id, { taxPercent: v })}
-                            />
-                          )}
-                        </div>
-
-                        {state.customColumns.length > 0 && (
-                          <div className="mt-2 grid grid-cols-2 gap-2">
-                            {state.customColumns.map((col) => (
-                              <label key={col.id} className="block">
-                                <span className="mb-1 block text-[11px] text-white/50">{col.label}</span>
-                                <input
-                                  value={item.extra[col.id] || ""}
-                                  onChange={(e) =>
-                                    updateItem(item.id, { extra: { ...item.extra, [col.id]: e.target.value } })
-                                  }
-                                  className="w-full rounded-md border border-white/10 bg-white/[0.06] px-2 py-2 text-xs text-white focus:border-cyan-400/60 focus:outline-none"
-                                />
-                              </label>
-                            ))}
-                          </div>
-                        )}
-
-                        <div className="mt-2 text-right text-xs text-white/50">
-                          Amount{" "}
-                          <span className="font-semibold text-white/90">{money(lineBase(item))}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={addItem}
-                    className="w-full rounded-xl border border-dashed border-cyan-400/40 py-3 text-sm font-medium text-cyan-300 transition-colors hover:bg-cyan-400/5"
-                  >
-                    + Add another item
-                  </button>
-
-                  <div className="flex items-center justify-between rounded-xl bg-white/[0.06] px-4 py-3">
-                    <span className="text-sm text-white/70">Total (incl. tax)</span>
-                    <span className="font-[Space_Grotesk] text-lg font-semibold text-white">
-                      {money(grandTotal)}
-                    </span>
-                  </div>
-
-                  <Details title="Shipping, round-off & custom columns" hint="Optional">
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <NumField
-                        label="Shipping charge"
-                        value={state.shippingCharge}
-                        onChange={(v) => patch({ shippingCharge: v })}
-                      />
-                      <NumField
-                        label="Other charges"
-                        value={state.otherCharge}
-                        onChange={(v) => patch({ otherCharge: v })}
-                      />
-                    </div>
-                    <Checkbox
-                      label="Round off total to nearest rupee"
-                      checked={state.roundOffEnabled}
-                      onChange={(v) => patch({ roundOffEnabled: v })}
+                    <TextField
+                      label="Your business name"
+                      value={state.seller.name}
+                      onChange={(v) => patch({ seller: { ...state.seller, name: v } })}
+                      placeholder="e.g. Sharma Enterprises"
+                      autoComplete="organization"
                     />
-                    <div>
-                      <button
-                        type="button"
-                        onClick={addCustomColumn}
-                        className="text-xs font-medium text-cyan-300 hover:text-cyan-200"
-                      >
-                        + Add custom column
-                      </button>
-                      {state.customColumns.length > 0 && (
-                        <div className="mt-2 space-y-1.5">
-                          {state.customColumns.map((col) => (
-                            <div key={col.id} className="flex items-center gap-2">
-                              <input
-                                value={col.label}
-                                aria-label="Column name"
-                                onChange={(e) =>
-                                  patch({
-                                    customColumns: state.customColumns.map((c) =>
-                                      c.id === col.id ? { ...c, label: e.target.value } : c
-                                    ),
-                                  })
-                                }
-                                className="w-40 rounded-md border border-white/10 bg-white/[0.06] px-2 py-1.5 text-xs text-white focus:border-cyan-400/60 focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => removeCustomColumn(col.id)}
-                                className="text-xs text-white/50 hover:text-white/80"
-                              >
-                                Remove
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </Details>
+                    <TextArea
+                      label="Your address"
+                      value={state.seller.address}
+                      onChange={(v) => patch({ seller: { ...state.seller, address: v } })}
+                      rows={2}
+                    />
+                  </div>
+                  <div className="space-y-3">
+                    <TextField
+                      label="Client name"
+                      value={state.buyer.name}
+                      onChange={(v) => patch({ buyer: { ...state.buyer, name: v } })}
+                      placeholder="e.g. Verma Traders"
+                    />
+                    <TextArea
+                      label="Client address"
+                      value={state.buyer.address}
+                      onChange={(v) => patch({ buyer: { ...state.buyer, address: v } })}
+                      rows={2}
+                    />
+                  </div>
                 </div>
-              </div>
 
-              {/* STEP 3 */}
-              <div ref={step3Ref} className="scroll-mt-24">
-                <StepTitle n={3} title="Download your invoice" done={false} />
-                <div className="mt-4 space-y-3">
-                  <button
-                    type="button"
-                    onClick={handleViewInvoice}
-                    className="w-full rounded-xl border border-cyan-400/60 bg-cyan-400/10 px-6 py-4 text-base font-semibold text-cyan-200 transition-transform hover:scale-[1.01] hover:bg-cyan-400/15"
-                  >
-                    View Invoice
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownload}
-                    className="w-full rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 px-6 py-4 text-base font-semibold text-[#0A0E1A] shadow-lg shadow-cyan-500/10 transition-transform hover:scale-[1.01]"
-                  >
-                    Download PDF
-                  </button>
-                  <p className="text-center text-xs text-white/50">
-                    Free. A free account lets you download and keep this invoice.
-                  </p>
-                </div>
-              </div>
-
-              {/* Optional extras */}
-              <div className="space-y-3 border-t border-white/10 pt-6">
-                <h3 className="text-xs font-medium text-white/50">Optional extras</h3>
-
-                <Details title="Due date & currency" hint="Currency is INR by default">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <TextField
-                      label="Due date"
-                      type="date"
-                      value={state.dueDate}
-                      onChange={(v) => patch({ dueDate: v })}
-                    />
-                    <SelectField
-                      label="Currency"
-                      value={state.currency}
-                      options={CURRENCIES}
-                      onChange={(v) => patch({ currency: v })}
-                    />
-                  </div>
-                </Details>
-
-                <Details title="Payment details & UPI QR" hint="Get paid faster">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <TextField
-                      label="Bank name"
-                      value={state.payment.bankName}
-                      onChange={(v) => patch({ payment: { ...state.payment, bankName: v } })}
-                    />
-                    <TextField
-                      label="Account holder"
-                      value={state.payment.accountName}
-                      onChange={(v) => patch({ payment: { ...state.payment, accountName: v } })}
-                    />
-                    <TextField
-                      label="Account number"
-                      value={state.payment.accountNumber}
-                      onChange={(v) => patch({ payment: { ...state.payment, accountNumber: v } })}
-                    />
-                    <TextField
-                      label="IFSC code"
-                      value={state.payment.ifsc}
-                      onChange={(v) => patch({ payment: { ...state.payment, ifsc: v } })}
-                    />
-                  </div>
+                <div className="grid gap-3 sm:grid-cols-2">
                   <TextField
-                    label="UPI ID"
-                    value={state.payment.upiId}
-                    onChange={(v) => patch({ payment: { ...state.payment, upiId: v } })}
-                    placeholder="yourname@upi"
+                    label="Invoice no."
+                    value={state.invoiceNumber}
+                    onChange={(v) => patch({ invoiceNumber: v })}
                   />
-                  <p className="text-[11px] text-white/50">
-                    A payment QR code appears on the invoice when a UPI ID is added.
-                  </p>
-                </Details>
-
-                <Details title="Notes, terms & signature">
-                  <TextArea label="Notes" value={state.notes} onChange={(v) => patch({ notes: v })} rows={2} />
-                  <TextArea
-                    label="Terms & conditions"
-                    value={state.terms}
-                    onChange={(v) => patch({ terms: v })}
-                    rows={2}
+                  <TextField
+                    label="Invoice date"
+                    type="date"
+                    value={state.invoiceDate}
+                    onChange={(v) => patch({ invoiceDate: v })}
                   />
-                  <FileField
-                    label="Signature image"
-                    onChange={handleSignatureUpload}
-                    preview={state.signatureDataUrl}
-                  />
-                </Details>
+                </div>
 
-                <Details title="Look & feel" hint="Template, colour, font">
-                  <DesignOptions state={state} patch={patch} toggleOptional={toggleOptional} />
-                </Details>
-
-                <Details title="Status, language & recurring">
+                <Details title="More business & client details" hint="GSTIN, logo, contact">
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <SelectField
-                      label="Payment status"
-                      value={state.status}
-                      options={["unpaid", "partial", "paid"]}
-                      onChange={(v) => patch({ status: v as InvoiceState["status"] })}
+                    <TextField
+                      label="Your GSTIN"
+                      value={state.seller.gstin}
+                      onChange={(v) => patch({ seller: { ...state.seller, gstin: v } })}
+                      placeholder="22AAAAA0000A1Z5"
                     />
-                    <SelectField
-                      label="Language"
-                      value={state.language}
-                      options={LANGUAGES}
-                      onChange={(v) => patch({ language: v })}
+                    <TextField
+                      label="Client GSTIN"
+                      value={state.buyer.gstin}
+                      onChange={(v) => patch({ buyer: { ...state.buyer, gstin: v } })}
                     />
-                    {state.status === "partial" && (
-                      <NumField
-                        label="Amount already paid"
-                        value={state.amountPaid}
-                        onChange={(v) => patch({ amountPaid: v })}
-                      />
-                    )}
+                    <TextField
+                      label="Your email"
+                      type="email"
+                      value={state.seller.email}
+                      onChange={(v) => patch({ seller: { ...state.seller, email: v } })}
+                      placeholder="you@business.com"
+                    />
+                    <TextField
+                      label="Your phone"
+                      type="tel"
+                      value={state.seller.phone}
+                      onChange={(v) => patch({ seller: { ...state.seller, phone: v } })}
+                      placeholder="+91 98765 43210"
+                    />
+                    <TextField
+                      label="Client email"
+                      type="email"
+                      value={state.buyer.email}
+                      onChange={(v) => patch({ buyer: { ...state.buyer, email: v } })}
+                    />
+                    <TextField
+                      label="Client phone"
+                      type="tel"
+                      value={state.buyer.phone}
+                      onChange={(v) => patch({ buyer: { ...state.buyer, phone: v } })}
+                    />
                   </div>
-                  <Checkbox
-                    label="Make this a recurring invoice"
-                    checked={state.recurring.enabled}
-                    onChange={(v) => patch({ recurring: { ...state.recurring, enabled: v } })}
-                  />
-                  {state.recurring.enabled && (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <SelectField
-                        label="Repeat"
-                        value={state.recurring.frequency}
-                        options={["weekly", "monthly", "quarterly", "yearly"]}
-                        onChange={(v) =>
-                          patch({
-                            recurring: {
-                              ...state.recurring,
-                              frequency: v as InvoiceState["recurring"]["frequency"],
-                            },
-                          })
-                        }
-                      />
-                      <TextField
-                        label="Next invoice date"
-                        type="date"
-                        value={state.recurring.nextRunDate}
-                        onChange={(v) => patch({ recurring: { ...state.recurring, nextRunDate: v } })}
-                      />
-                    </div>
-                  )}
+                  <FileField label="Business logo" onChange={handleLogoUpload} preview={state.logoDataUrl} />
                 </Details>
-
-                <Details title="Custom fields">
-                  <div className="space-y-2">
-                    {state.customFields.map((field) => (
-                      <div key={field.id} className="flex items-center gap-2">
-                        <input
-                          value={field.label}
-                          aria-label="Field label"
-                          onChange={(e) =>
-                            patch({
-                              customFields: state.customFields.map((f) =>
-                                f.id === field.id ? { ...f, label: e.target.value } : f
-                              ),
-                            })
-                          }
-                          placeholder="Label"
-                          className="w-28 rounded-md border border-white/10 bg-white/[0.06] px-2 py-2 text-xs text-white placeholder:text-white/30 focus:border-cyan-400/60 focus:outline-none"
-                        />
-                        <input
-                          value={field.value}
-                          aria-label="Field value"
-                          onChange={(e) =>
-                            patch({
-                              customFields: state.customFields.map((f) =>
-                                f.id === field.id ? { ...f, value: e.target.value } : f
-                              ),
-                            })
-                          }
-                          placeholder="Value"
-                          className="min-w-0 flex-1 rounded-md border border-white/10 bg-white/[0.06] px-2 py-2 text-xs text-white placeholder:text-white/30 focus:border-cyan-400/60 focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => removeCustomField(field.id)}
-                          aria-label="Remove field"
-                          className="px-1 text-white/50 hover:text-white/80"
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={addCustomField}
-                    className="text-xs font-medium text-cyan-300 hover:text-cyan-200"
-                  >
-                    + Add custom field
-                  </button>
-                </Details>
-
-                <button
-                  type="button"
-                  onClick={handleClearDraft}
-                  className="pt-2 text-xs text-white/40 underline-offset-2 hover:text-white/70 hover:underline"
-                >
-                  Start over with a blank invoice
-                </button>
               </div>
             </div>
 
-            {/* ------------------------------ Preview ------------------------------ */}
-            <div
-              ref={previewRef}
-              className={`${mobileView === "edit" ? "hidden" : "block"} scroll-mt-4 min-w-0 overflow-hidden bg-gray-100 p-3 sm:p-6 lg:block lg:overflow-x-auto`}
-              style={{ color: "black" }}
-            >
-              <div className="lg:sticky lg:top-4">
-                {isDesktop ? (
-                  <InvoicePreview state={state} />
-                ) : (
-                  <FitToWidth>
-                    <InvoicePreview state={state} />
-                  </FitToWidth>
-                )}
-                <div className="no-print mt-4 text-center text-[11px] text-gray-500">
-                  Live preview. It updates as you type.
+            {/* STEP 2 */}
+            <div ref={step2Ref} className="scroll-mt-24">
+              <StepTitle n={2} title="What are you billing for?" done={step2Done} />
+              <div className="mt-4 space-y-4">
+                <div className="grid gap-3">
+                  <SelectField
+                    label="GST"
+                    value={state.gstMode}
+                    options={["intra", "inter", "none"]}
+                    labels={{
+                      intra: "Same state (CGST + SGST)",
+                      inter: "Other state (IGST)",
+                      none: "No GST",
+                    }}
+                    onChange={(v) => patch({ gstMode: v as InvoiceState["gstMode"] })}
+                  />
                 </div>
+
+                <div className="space-y-3">
+                  {state.items.map((item, index) => (
+                    <div key={item.id} className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
+                      <div className="flex gap-2">
+                        <input
+                          value={item.description}
+                          autoFocus={item.id === focusId}
+                          onChange={(e) => updateItem(item.id, { description: e.target.value })}
+                          placeholder={index === 0 ? "e.g. Website design" : "Item / service"}
+                          aria-label={`Item ${index + 1} description`}
+                          className="min-w-0 flex-1 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-cyan-400/60 focus:outline-none"
+                        />
+                        {state.items.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removeItem(item.id)}
+                            aria-label={`Remove item ${index + 1}`}
+                            className="rounded-lg px-3 text-lg text-white/40 hover:bg-white/5 hover:text-white/80"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+
+                      <label className="mt-2 block">
+                        <span className="mb-1 block text-[11px] text-white/60">
+                          HSN / SAC code <span className="text-amber-300">*</span>
+                        </span>
+                        <input
+                          value={item.extra?.hsn || ""}
+                          onChange={(e) =>
+                            updateItem(item.id, {
+                              extra: { ...item.extra, hsn: e.target.value.replace(/[^\d]/g, "").slice(0, 8) },
+                            })
+                          }
+                          inputMode="numeric"
+                          required
+                          placeholder="e.g. 998314"
+                          aria-label={`Item ${index + 1} HSN or SAC code`}
+                          className="w-full min-w-0 rounded-md border border-white/10 bg-white/[0.06] px-2 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-cyan-400/60 focus:outline-none"
+                        />
+                      </label>
+
+                      <div
+                        className={`mt-2 grid gap-2 ${
+                          state.gstMode === "none" ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-4"
+                        }`}
+                      >
+                        <NumField label="Qty" value={item.qty} onChange={(v) => updateItem(item.id, { qty: v })} />
+                        <NumField label="Rate" value={item.rate} onChange={(v) => updateItem(item.id, { rate: v })} />
+                        <NumField
+                          label="Discount %"
+                          value={item.discountPercent}
+                          onChange={(v) => updateItem(item.id, { discountPercent: v })}
+                        />
+                        {state.gstMode !== "none" && (
+                          <NumField
+                            label="Tax %"
+                            value={item.taxPercent}
+                            onChange={(v) => updateItem(item.id, { taxPercent: v })}
+                          />
+                        )}
+                      </div>
+
+                      {state.customColumns.length > 0 && (
+                        <div className="mt-2 grid grid-cols-2 gap-2">
+                          {state.customColumns.map((col) => (
+                            <label key={col.id} className="block">
+                              <span className="mb-1 block text-[11px] text-white/50">{col.label}</span>
+                              <input
+                                value={item.extra[col.id] || ""}
+                                onChange={(e) =>
+                                  updateItem(item.id, { extra: { ...item.extra, [col.id]: e.target.value } })
+                                }
+                                className="w-full rounded-md border border-white/10 bg-white/[0.06] px-2 py-2 text-xs text-white focus:border-cyan-400/60 focus:outline-none"
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="mt-2 text-right text-xs text-white/50">
+                        Amount <span className="font-semibold text-white/90">{money(lineBase(item))}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={addItem}
+                  className="w-full rounded-xl border border-dashed border-cyan-400/40 py-3 text-sm font-medium text-cyan-300 transition-colors hover:bg-cyan-400/5"
+                >
+                  + Add another item
+                </button>
+
+                <div className="flex items-center justify-between rounded-xl bg-white/[0.06] px-4 py-3">
+                  <span className="text-sm text-white/70">Total (incl. tax)</span>
+                  <span className="font-[Space_Grotesk] text-lg font-semibold text-white">{money(grandTotal)}</span>
+                </div>
+
+                <Details title="Shipping, round-off & custom columns" hint="Optional">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <NumField
+                      label="Shipping charge"
+                      value={state.shippingCharge}
+                      onChange={(v) => patch({ shippingCharge: v })}
+                    />
+                    <NumField
+                      label="Other charges"
+                      value={state.otherCharge}
+                      onChange={(v) => patch({ otherCharge: v })}
+                    />
+                  </div>
+                  <Checkbox
+                    label="Round off total to nearest rupee"
+                    checked={state.roundOffEnabled}
+                    onChange={(v) => patch({ roundOffEnabled: v })}
+                  />
+                  <div>
+                    <button
+                      type="button"
+                      onClick={addCustomColumn}
+                      className="text-xs font-medium text-cyan-300 hover:text-cyan-200"
+                    >
+                      + Add custom column
+                    </button>
+                    {state.customColumns.length > 0 && (
+                      <div className="mt-2 space-y-1.5">
+                        {state.customColumns.map((col) => (
+                          <div key={col.id} className="flex items-center gap-2">
+                            <input
+                              value={col.label}
+                              aria-label="Column name"
+                              onChange={(e) =>
+                                patch({
+                                  customColumns: state.customColumns.map((c) =>
+                                    c.id === col.id ? { ...c, label: e.target.value } : c
+                                  ),
+                                })
+                              }
+                              className="w-40 rounded-md border border-white/10 bg-white/[0.06] px-2 py-1.5 text-xs text-white focus:border-cyan-400/60 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => removeCustomColumn(col.id)}
+                              className="text-xs text-white/50 hover:text-white/80"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </Details>
               </div>
+            </div>
+
+            {/* STEP 3 */}
+            <div ref={step3Ref} className="scroll-mt-24">
+              <StepTitle n={3} title="Download your invoice" done={false} />
+              <div className="mt-4 space-y-3">
+                <button
+                  type="button"
+                  onClick={handleViewInvoice}
+                  className="w-full rounded-xl border border-cyan-400/60 bg-cyan-400/10 px-6 py-4 text-base font-semibold text-cyan-200 transition-transform hover:scale-[1.01] hover:bg-cyan-400/15"
+                >
+                  Preview Invoice
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  className="w-full rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 px-6 py-4 text-base font-semibold text-[#0A0E1A] shadow-lg shadow-cyan-500/10 transition-transform hover:scale-[1.01]"
+                >
+                  Download PDF
+                </button>
+                <p className="text-center text-xs text-white/50">
+                  Free. A free account lets you download and keep this invoice.
+                </p>
+              </div>
+            </div>
+
+            {/* Optional extras */}
+            <div className="space-y-3 border-t border-white/10 pt-6">
+              <h3 className="text-xs font-medium text-white/50">Optional extras</h3>
+
+              <Details title="Due date & currency" hint="Currency is INR by default">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <TextField
+                    label="Due date"
+                    type="date"
+                    value={state.dueDate}
+                    onChange={(v) => patch({ dueDate: v })}
+                  />
+                  <SelectField
+                    label="Currency"
+                    value={state.currency}
+                    options={CURRENCIES}
+                    onChange={(v) => patch({ currency: v })}
+                  />
+                </div>
+              </Details>
+
+              <Details title="Payment details & UPI QR" hint="Get paid faster">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <TextField
+                    label="Bank name"
+                    value={state.payment.bankName}
+                    onChange={(v) => patch({ payment: { ...state.payment, bankName: v } })}
+                  />
+                  <TextField
+                    label="Account holder"
+                    value={state.payment.accountName}
+                    onChange={(v) => patch({ payment: { ...state.payment, accountName: v } })}
+                  />
+                  <TextField
+                    label="Account number"
+                    value={state.payment.accountNumber}
+                    onChange={(v) => patch({ payment: { ...state.payment, accountNumber: v } })}
+                  />
+                  <TextField
+                    label="IFSC code"
+                    value={state.payment.ifsc}
+                    onChange={(v) => patch({ payment: { ...state.payment, ifsc: v } })}
+                  />
+                </div>
+                <TextField
+                  label="UPI ID"
+                  value={state.payment.upiId}
+                  onChange={(v) => patch({ payment: { ...state.payment, upiId: v } })}
+                  placeholder="yourname@upi"
+                />
+                <p className="text-[11px] text-white/50">
+                  A payment QR code appears on the invoice when a UPI ID is added.
+                </p>
+              </Details>
+
+              <Details title="Notes, terms & signature">
+                <TextArea label="Notes" value={state.notes} onChange={(v) => patch({ notes: v })} rows={2} />
+                <TextArea
+                  label="Terms & conditions"
+                  value={state.terms}
+                  onChange={(v) => patch({ terms: v })}
+                  rows={2}
+                />
+                <FileField
+                  label="Signature image"
+                  onChange={handleSignatureUpload}
+                  preview={state.signatureDataUrl}
+                />
+              </Details>
+
+              <Details title="Look & feel" hint="Template, colour, font">
+                <DesignOptions state={state} patch={patch} toggleOptional={toggleOptional} />
+              </Details>
+
+              <Details title="Status, language & recurring">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <SelectField
+                    label="Payment status"
+                    value={state.status}
+                    options={["unpaid", "partial", "paid"]}
+                    onChange={(v) => patch({ status: v as InvoiceState["status"] })}
+                  />
+                  <SelectField
+                    label="Language"
+                    value={state.language}
+                    options={LANGUAGES}
+                    onChange={(v) => patch({ language: v })}
+                  />
+                  {state.status === "partial" && (
+                    <NumField
+                      label="Amount already paid"
+                      value={state.amountPaid}
+                      onChange={(v) => patch({ amountPaid: v })}
+                    />
+                  )}
+                </div>
+                <Checkbox
+                  label="Make this a recurring invoice"
+                  checked={state.recurring.enabled}
+                  onChange={(v) => patch({ recurring: { ...state.recurring, enabled: v } })}
+                />
+                {state.recurring.enabled && (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <SelectField
+                      label="Repeat"
+                      value={state.recurring.frequency}
+                      options={["weekly", "monthly", "quarterly", "yearly"]}
+                      onChange={(v) =>
+                        patch({
+                          recurring: {
+                            ...state.recurring,
+                            frequency: v as InvoiceState["recurring"]["frequency"],
+                          },
+                        })
+                      }
+                    />
+                    <TextField
+                      label="Next invoice date"
+                      type="date"
+                      value={state.recurring.nextRunDate}
+                      onChange={(v) => patch({ recurring: { ...state.recurring, nextRunDate: v } })}
+                    />
+                  </div>
+                )}
+              </Details>
+
+              <Details title="Custom fields">
+                <div className="space-y-2">
+                  {state.customFields.map((field) => (
+                    <div key={field.id} className="flex items-center gap-2">
+                      <input
+                        value={field.label}
+                        aria-label="Field label"
+                        onChange={(e) =>
+                          patch({
+                            customFields: state.customFields.map((f) =>
+                              f.id === field.id ? { ...f, label: e.target.value } : f
+                            ),
+                          })
+                        }
+                        placeholder="Label"
+                        className="w-28 rounded-md border border-white/10 bg-white/[0.06] px-2 py-2 text-xs text-white placeholder:text-white/30 focus:border-cyan-400/60 focus:outline-none"
+                      />
+                      <input
+                        value={field.value}
+                        aria-label="Field value"
+                        onChange={(e) =>
+                          patch({
+                            customFields: state.customFields.map((f) =>
+                              f.id === field.id ? { ...f, value: e.target.value } : f
+                            ),
+                          })
+                        }
+                        placeholder="Value"
+                        className="min-w-0 flex-1 rounded-md border border-white/10 bg-white/[0.06] px-2 py-2 text-xs text-white placeholder:text-white/30 focus:border-cyan-400/60 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeCustomField(field.id)}
+                        aria-label="Remove field"
+                        className="px-1 text-white/50 hover:text-white/80"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={addCustomField}
+                  className="text-xs font-medium text-cyan-300 hover:text-cyan-200"
+                >
+                  + Add custom field
+                </button>
+              </Details>
+
+              <button
+                type="button"
+                onClick={handleClearDraft}
+                className="pt-2 text-xs text-white/40 underline-offset-2 hover:text-white/70 hover:underline"
+              >
+                Start over with a blank invoice
+              </button>
             </div>
           </div>
         </div>
@@ -952,9 +910,9 @@ export default function InvoiceToolSection() {
       </div>
 
       {/* Sticky action bar */}
-      {barVisible && !showGate && (
+      {barVisible && !showGate && !showPreview && (
         <div className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#0A0E1A]/95 px-4 py-3 backdrop-blur">
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
+          <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="text-[11px] text-white/50">
                 {ready ? "Invoice total" : step1Done ? "Next: add an item" : "Next: add names"}
@@ -963,19 +921,89 @@ export default function InvoiceToolSection() {
                 {money(grandTotal)}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleDownload}
-              className={`shrink-0 rounded-xl px-6 py-3 text-sm font-semibold transition-colors sm:px-8 ${
-                ready
-                  ? "bg-gradient-to-r from-cyan-400 to-violet-500 text-[#0A0E1A]"
-                  : "border border-white/20 text-white/80 hover:bg-white/5"
-              }`}
-            >
-              Download PDF
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={handleViewInvoice}
+                className="rounded-xl border border-cyan-400/50 px-4 py-3 text-sm font-semibold text-cyan-200 transition-colors hover:bg-cyan-400/10"
+              >
+                Preview
+              </button>
+              <button
+                type="button"
+                onClick={handleDownload}
+                className={`rounded-xl px-5 py-3 text-sm font-semibold transition-colors sm:px-8 ${
+                  ready
+                    ? "bg-gradient-to-r from-cyan-400 to-violet-500 text-[#0A0E1A]"
+                    : "border border-white/20 text-white/80 hover:bg-white/5"
+                }`}
+              >
+                Download PDF
+              </button>
+            </div>
           </div>
         </div>
+      )}
+
+      {/* Invoice preview modal */}
+      {showPreview &&
+        typeof document !== "undefined" &&
+        createPortal(
+        <div
+          className="fixed inset-0 flex items-stretch justify-center bg-black/80 sm:items-center sm:p-6"
+          style={{ zIndex: 2147483647 }}
+          onClick={() => setShowPreview(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="izy-preview-title"
+            onClick={(e) => e.stopPropagation()}
+            className="flex h-full w-full max-w-4xl flex-col overflow-hidden bg-gray-100 shadow-2xl sm:h-auto sm:max-h-full sm:rounded-2xl"
+          >
+            <div className="no-print flex items-center justify-between gap-3 border-b border-white/10 bg-[#0F1524] px-4 py-3">
+              <h3 id="izy-preview-title" className="font-[Space_Grotesk] text-base font-semibold text-white sm:text-lg">
+                Invoice preview
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPreview(false)}
+                aria-label="Close preview"
+                className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/15 px-3 text-sm font-medium text-white/80 hover:bg-white/10 hover:text-white"
+              >
+                <span aria-hidden="true">✕</span> Close
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-6" style={{ color: "black" }}>
+              {isDesktop ? (
+                <InvoicePreview state={state} />
+              ) : (
+                <FitToWidth>
+                  <InvoicePreview state={state} />
+                </FitToWidth>
+              )}
+            </div>
+
+            <div className="no-print grid grid-cols-2 gap-2 border-t border-white/10 bg-[#0F1524] p-3 sm:p-4">
+              <button
+                type="button"
+                onClick={() => setShowPreview(false)}
+                className="rounded-xl border border-white/20 px-4 py-3 text-sm font-semibold text-white/85 hover:bg-white/5"
+              >
+                ← Back to edit
+              </button>
+              <button
+                type="button"
+                onClick={handleDownload}
+                className="rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 px-4 py-3 text-sm font-semibold text-[#0A0E1A]"
+              >
+                Download PDF
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
 
       {/* "Your invoice is ready" dialog */}
@@ -1048,7 +1076,7 @@ function FitToWidth({ children, baseWidth = 794 }: { children: React.ReactNode; 
     if (!wrap || !inner) return;
     const update = () => {
       const w = wrap.clientWidth;
-      if (w === 0) return; // hidden (Fill details view) – measure again when shown
+      if (w === 0) return;
       setScale(Math.min(1, w / baseWidth));
       setHeight(inner.offsetHeight);
     };

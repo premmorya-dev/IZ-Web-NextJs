@@ -94,7 +94,7 @@ export default function FreeInvoiceGeneratorPage() {
         <WhyChooseInvoicezy />
       </main>
 
-      <StickyCTA />
+   
     </>
   );
 }

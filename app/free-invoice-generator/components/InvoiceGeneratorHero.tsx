@@ -1,14 +1,16 @@
 "use client";
 
-import { useState, useEffect, useRef, type CSSProperties } from "react";
+import { Fragment, useState, useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 
 /**
- * Inline styles only (no Tailwind / styled-jsx dependency).
+ * Inline styles + a small <style> block for responsive rules (no Tailwind / styled-jsx).
  *
- * Right side: a fixed-height PREVIEW card (top of the invoice, faded at the
- * bottom) so the hero layout never breaks. "View Full Invoice" opens a popup
- * with the complete A4 invoice (794px design), auto-fit to the screen width on
- * both mobile and desktop, with zoom controls and scrolling.
+ * Hero goals: get the visitor to CREATE an invoice and then REGISTER.
+ *  - Benefit-led headline
+ *  - Primary CTA + secondary "See sample invoice" (opens the full popup)
+ *  - Right side: fixed-height PREVIEW card, "View Full Invoice" opens the A4 popup
+ *  - 6 top features as tiny chips directly under the CTA (no scrolling needed)
+ *  - Mobile-first spacing so nothing feels cramped on phones
  */
 
 const COLORS = {
@@ -116,6 +118,62 @@ const COMPACT_BELOW = 480; // preview columns narrower than this use the phone l
 const PREVIEW_H_DESKTOP = 440;
 const PREVIEW_H_MOBILE = 360;
 
+/* ------------------------------ Feature content ------------------------------ */
+
+// Top 6 features, shown as tiny chips right under the main CTA (no scrolling needed)
+const FEATURES: { icon: ReactNode; label: string }[] = [
+  {
+    icon: (
+      <>
+        <rect width="5" height="5" x="3" y="3" rx="1" />
+        <rect width="5" height="5" x="16" y="3" rx="1" />
+        <rect width="5" height="5" x="3" y="16" rx="1" />
+        <path d="M21 16h-3a2 2 0 0 0-2 2v3M21 21v.01M12 7v3a2 2 0 0 1-2 2H7M3 12h.01M12 3h.01M12 16v.01M16 12h1M21 12v.01M12 21v-1" />
+      </>
+    ),
+    label: "UPI QR payments",
+  },
+  {
+    icon: (
+      <>
+        <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+        <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+      </>
+    ),
+    label: "Auto payment reminders",
+  },
+  {
+    icon: (
+      <>
+        <rect width="20" height="16" x="2" y="4" rx="2" />
+        <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+      </>
+    ),
+    label: "Email invoices",
+  },
+  {
+    icon: (
+      <>
+        <path d="m17 2 4 4-4 4" />
+        <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+        <path d="m7 22-4-4 4-4" />
+        <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+      </>
+    ),
+    label: "Recurring invoices",
+  },
+  {
+    icon: (
+      <path d="M12 12c-2-2.67-4-4-6-4a4 4 0 1 0 0 8c2 0 4-1.33 6-4Zm0 0c2 2.67 4 4 6 4a4 4 0 0 0 0-8c-2 0-4 1.33-6 4Z" />
+    ),
+    label: "Unlimited invoices & clients",
+  },
+  {
+    icon: <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />,
+    label: "Cloud backup",
+  },
+];
+
 /* --------------------------------- Hero ---------------------------------- */
 
 export default function InvoiceGeneratorHero() {
@@ -127,9 +185,13 @@ export default function InvoiceGeneratorHero() {
     (window as any).dataLayer.push({ event: "view_free_invoice_generator" });
   }, []);
 
-  const openModal = () => {
+  const push = (event: string) => {
     (window as any).dataLayer = (window as any).dataLayer || [];
-    (window as any).dataLayer.push({ event: "view_full_invoice_click" });
+    (window as any).dataLayer.push({ event });
+  };
+
+  const openModal = () => {
+    push("view_full_invoice_click");
     setOpen(true);
   };
 
@@ -142,6 +204,22 @@ export default function InvoiceGeneratorHero() {
         @keyframes izyPop {
           from { opacity: 0; transform: translateY(12px) scale(0.98); }
           to { opacity: 1; transform: none; }
+        }
+        @keyframes izyWord {
+          from { opacity: 0; transform: translateY(14px); filter: blur(6px); }
+          to { opacity: 1; transform: none; filter: blur(0); }
+        }
+        .izy-word {
+          opacity: 0;
+          animation: izyWord 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .izy-word { animation: none; opacity: 1; }
+        }
+        .izy-cta-row { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+        .izy-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+        @media (max-width: 560px) {
+          .izy-cta-primary { width: 100% !important; box-sizing: border-box; }
         }
       `}</style>
 
@@ -156,38 +234,35 @@ export default function InvoiceGeneratorHero() {
               <span style={styles.pingPulse} />
               <span style={styles.pingDot} />
             </span>
-            ✨ &nbsp;·&nbsp; GST Compliant • UPI Ready • Professional PDFs
+            GST Compliant · UPI QR · Pro PDFs
           </div>
 
-          <h1 style={styles.h1}>
-            Send Your First <span style={styles.gradientText}>GST Invoice</span> in the Next 60
-            Seconds
-          </h1>
+          <RotatingHeadline />
 
           <p style={styles.sub}>
-            Fill in your items, watch GST and totals calculate automatically, and get a
-            client-ready PDF instantly. Free forever, no credit card, no invoice-design skills
-            needed.
+            Add your items and GST and totals calculate automatically. Preview a client-ready invoice,
+            then download the PDF. Free, no credit card, no design skills needed.
           </p>
 
-          <div style={styles.ctaWrap}>
+          <div className="izy-cta-row" style={{ marginTop: 22 }}>
             <a
               href="#invoice-tool"
+              className="izy-cta-primary"
               style={{ ...styles.ctaBtn, transform: hovering ? "scale(1.02)" : "scale(1)" }}
               onMouseEnter={() => setHovering(true)}
               onMouseLeave={() => setHovering(false)}
-              onClick={() => {
-                (window as any).dataLayer = (window as any).dataLayer || [];
-                (window as any).dataLayer.push({ event: "click_create_invoice_btn" });
-              }}
+              onClick={() => push("click_create_invoice_btn")}
             >
               Create My Invoice Free
               <span style={{ transform: hovering ? "translateX(2px)" : "none" }}>→</span>
             </a>
+            <button type="button" onClick={openModal} style={styles.secondaryBtn}>
+              👀 See how your invoice will look →
+            </button>
             <p style={styles.ctaNote}>Takes under a minute · No signup needed to try it</p>
           </div>
 
-          <ul style={styles.trustList}>
+ <ul style={styles.trustList}>
             <li style={styles.trustItem}>
               <CheckIcon /> No credit card required
             </li>
@@ -198,6 +273,37 @@ export default function InvoiceGeneratorHero() {
               <CheckIcon /> GST &amp; HSN ready
             </li>
           </ul>
+
+          {/* Top features: tiny chips, visible without scrolling */}
+          <div style={styles.chipsBlock}>
+            <p style={styles.chipsCaption}>Free signup unlocks:</p>
+            <div className="izy-chips">
+              {FEATURES.map((f) => (
+                <span key={f.label} style={styles.chip}>
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="13"
+                    height="13"
+                    fill="none"
+                    stroke={COLORS.cyan}
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                    style={{ flexShrink: 0 }}
+                  >
+                    {f.icon}
+                  </svg>
+                  {f.label}
+                </span>
+              ))}
+              <span style={{ ...styles.chip, borderStyle: "dashed", color: "rgba(255,255,255,0.55)" }}>
+                + Expenses, Inventory, Reports
+              </span>
+            </div>
+          </div>
+
+         
         </div>
 
         {/* Product visual */}
@@ -218,6 +324,99 @@ export default function InvoiceGeneratorHero() {
 
       {open && <InvoiceModal onClose={() => setOpen(false)} />}
     </section>
+  );
+}
+
+/* ------------------------- Rotating animated headline ------------------------- */
+
+// [text, highlighted?] segments. Each is ~35 characters so it fits in 3 lines on phones and 2 lines on desktop.
+const HEADLINES: [string, boolean][][] = [
+  [
+    ["Send Your First ", false],
+    ["GST Invoice", true],
+    [" in the Next in 60 Seconds", false],
+  ],
+  [
+    ["Get Paid Faster", true],
+    [" with UPI QR Invoices", false],
+  ],
+  [
+    ["Stop Chasing. ", false],
+    ["Let Reminders Work.", true],
+  ],
+];
+
+const HOLD_MS = 6000; // time each headline stays
+const LEAVE_MS = 1000; // fade-out before the next one types in
+
+function toWords(segments: [string, boolean][]) {
+  const out: { t: string; hl: boolean }[] = [];
+  segments.forEach(([text, hl]) => {
+    text
+      .split(" ")
+      .filter(Boolean)
+      .forEach((t) => out.push({ t, hl }));
+  });
+  return out;
+}
+
+function RotatingHeadline() {
+  const [index, setIndex] = useState(0);
+  const [cycle, setCycle] = useState(0); // bumps on every change so the word animation restarts
+  const [leaving, setLeaving] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+    const tick = setInterval(() => {
+      setLeaving(true);
+      leaveTimer = setTimeout(() => {
+        setIndex((i) => (i + 1) % HEADLINES.length);
+        setCycle((c) => c + 1);
+        setLeaving(false);
+      }, LEAVE_MS);
+    }, HOLD_MS);
+    return () => {
+      clearInterval(tick);
+      clearTimeout(leaveTimer);
+    };
+  }, []);
+
+  return (
+    // All headlines sit in the same grid cell, so the box is as tall as the tallest one
+    // and nothing below it ever jumps when the text changes.
+    <h1 style={{ ...styles.h1, display: "grid" }}>
+      {HEADLINES.map((segments, i) => {
+        const active = i === index;
+        return (
+          <span
+            key={i}
+            aria-hidden={!active}
+            style={{
+              gridArea: "1 / 1",
+              visibility: active ? "visible" : "hidden",
+              opacity: active && leaving ? 0 : 1,
+              transition: `opacity ${LEAVE_MS}ms ease`,
+            }}
+          >
+            {toWords(segments).map((w, wi) => (
+              <Fragment key={active ? `a${cycle}-${wi}` : `i-${wi}`}>
+                <span
+                  className={active ? "izy-word" : undefined}
+                  style={{
+                    display: "inline-block",
+                    animationDelay: `${wi * 200}ms`,
+                    ...(w.hl ? styles.gradientText : null),
+                  }}
+                >
+                  {w.t}
+                </span>{" "}
+              </Fragment>
+            ))}
+          </span>
+        );
+      })}
+    </h1>
   );
 }
 
@@ -416,7 +615,7 @@ function InvoiceModal({ onClose }: { onClose: () => void }) {
           }}
         >
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontFamily: DISPLAY_FONT, fontSize: 15, fontWeight: 600, color: "#fff" }}>Sample Invoice</div>
+            <div style={{ fontFamily: DISPLAY_FONT, fontSize: 15, fontWeight: 600, color: "#fff" }}>Your invoice will look like this</div>
             <div style={{ fontSize: 11, color: "rgba(255,255,255,0.45)" }}>{DATA.number} · A4</div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -918,7 +1117,7 @@ const styles: Record<string, CSSProperties> = {
     position: "relative",
     overflow: "hidden",
     backgroundColor: COLORS.bg,
-    padding: "clamp(64px, 9vw, 96px) 0 clamp(56px, 7vw, 80px)",
+    padding: "clamp(48px, 9vw, 96px) 0 clamp(48px, 7vw, 80px)",
   },
   glow: {
     position: "absolute",
@@ -951,27 +1150,30 @@ const styles: Record<string, CSSProperties> = {
     flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "center",
-    gap: "48px",
+    gap: "clamp(32px, 5vw, 48px)",
   },
   copyCol: {
     flex: "1 1 460px",
     maxWidth: "560px",
+    minWidth: 0,
     textAlign: "center",
   },
   badge: {
     display: "inline-flex",
     alignItems: "center",
+    justifyContent: "center",
     gap: 8,
     borderRadius: "9999px",
     border: "1px solid rgba(251, 191, 36, 0.3)",
     background: "rgba(251, 191, 36, 0.1)",
-    padding: "6px 16px",
+    padding: "6px 14px",
     fontSize: 12,
     fontWeight: 500,
     letterSpacing: "0.02em",
     color: COLORS.amber,
+    maxWidth: "100%",
   },
-  pingWrap: { position: "relative", display: "inline-flex", height: 6, width: 6 },
+  pingWrap: { position: "relative", display: "inline-flex", height: 6, width: 6, flexShrink: 0 },
   pingPulse: {
     position: "absolute",
     inset: 0,
@@ -989,11 +1191,11 @@ const styles: Record<string, CSSProperties> = {
     background: COLORS.amber,
   },
   h1: {
-    margin: "24px auto 0",
+    margin: "22px auto 0",
     fontFamily: "'Space Grotesk', sans-serif",
-    fontSize: "clamp(2.25rem, 4.5vw, 3.4rem)",
+    fontSize: "clamp(1.75rem, 4vw, 2.9rem)",
     fontWeight: 600,
-    lineHeight: 1.12,
+    lineHeight: 1.15,
     color: "#ffffff",
   },
   gradientText: {
@@ -1003,17 +1205,11 @@ const styles: Record<string, CSSProperties> = {
     color: "transparent",
   },
   sub: {
-    margin: "20px auto 0",
+    margin: "18px auto 0",
     maxWidth: "32rem",
-    fontSize: "clamp(1rem, 1.4vw, 1.125rem)",
-    color: "rgba(255,255,255,0.6)",
-  },
-  ctaWrap: {
-    marginTop: 32,
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    gap: 12,
+    fontSize: "clamp(0.95rem, 1.4vw, 1.125rem)",
+    lineHeight: 1.65,
+    color: "rgba(255,255,255,0.65)",
   },
   ctaBtn: {
     display: "inline-flex",
@@ -1023,7 +1219,7 @@ const styles: Record<string, CSSProperties> = {
     borderRadius: 12,
     background: `linear-gradient(to right, ${COLORS.cyan}, ${COLORS.violet})`,
     padding: "16px 36px",
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: 600,
     color: COLORS.bg,
     boxShadow: "0 10px 40px -10px rgba(34,211,238,0.55)",
@@ -1031,9 +1227,19 @@ const styles: Record<string, CSSProperties> = {
     textDecoration: "none",
     cursor: "pointer",
   },
-  ctaNote: { fontSize: 12, color: "rgba(255,255,255,0.4)" },
+  secondaryBtn: {
+    background: "rgba(34,211,238,0.08)",
+    border: "1px solid rgba(34,211,238,0.35)",
+    borderRadius: 10,
+    padding: "9px 16px",
+    fontSize: 13,
+    fontWeight: 600,
+    color: COLORS.cyan,
+    cursor: "pointer",
+  },
+  ctaNote: { fontSize: 12, color: "rgba(255,255,255,0.45)", margin: 0 },
   trustList: {
-    margin: "32px auto 0",
+    margin: "16px auto 0",
     display: "flex",
     maxWidth: "28rem",
     flexWrap: "wrap",
@@ -1041,7 +1247,7 @@ const styles: Record<string, CSSProperties> = {
     justifyContent: "center",
     gap: "8px 20px",
     fontSize: 12,
-    color: "rgba(255,255,255,0.4)",
+    color: "rgba(255,255,255,0.45)",
     listStyle: "none",
     padding: 0,
   },
@@ -1101,4 +1307,28 @@ const styles: Record<string, CSSProperties> = {
   },
   floatingTitle: { fontSize: 11, fontWeight: 600, color: "#ffffff", margin: 0 },
   floatingSub: { fontSize: 10, color: "rgba(255,255,255,0.4)", margin: 0 },
+
+  /* compact feature chips */
+  chipsBlock: { marginTop: 18 },
+  chipsCaption: {
+    margin: "0 0 8px",
+    fontSize: 11,
+    fontWeight: 600,
+    letterSpacing: "0.08em",
+    textTransform: "uppercase",
+    color: "rgba(255,255,255,0.45)",
+  },
+  chip: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: 9999,
+    border: "1px solid rgba(255,255,255,0.14)",
+    background: "rgba(255,255,255,0.05)",
+    padding: "4px 10px",
+    fontSize: 11.5,
+    lineHeight: 1.4,
+    color: "rgba(255,255,255,0.82)",
+    whiteSpace: "nowrap",
+  },
 };

@@ -2,16 +2,17 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import InvoicePreview from "./InvoicePreview";
-import type {
-  CustomColumn,
-  CustomField,
-  InvoiceState,
-  OptionalFieldToggles,
-  TemplateId,
-} from "./invoiceTypes";
+import { QRCodeSVG } from "qrcode.react";
+import InvoicePreview, {
+  buildUpiUrl,
+  computeInvoiceTotals,
+  isValidUpi,
+  type InvoiceStateX,
+  type ShipMode,
+  type ShipTo,
+} from "./InvoicePreview";
+import type { CustomColumn, CustomField, InvoiceState, OptionalFieldToggles, TemplateId } from "./invoiceTypes";
 import {
-  calculateTotals,
   clearDraftFromLocalStorage,
   createDefaultInvoiceState,
   decodeStateFromShareParam,
@@ -26,28 +27,26 @@ import {
  * Invoicezy – landing page invoice builder (conversion-optimised)
  *
  * - ONE scrolling flow with 3 clear steps (Who → What → Download).
- * - Only the essentials are visible; the rest lives in "optional" sections.
- * - Sticky bottom bar with the running total and the main CTA.
+ * - The tool opens with a SAMPLE invoice already filled in (same look as the hero),
+ *   so the visitor can hit "Preview" immediately and then just replace the details.
+ * - Funnel events / autosave only start after the visitor edits something, so the
+ *   pre-filled sample never counts as a real invoice in Google Ads / GA.
+ * - Optional "Different delivery address": Bill To (left) + Ship To (right).
+ *   Without it: From (left) + Bill To (right).
+ * - UPI ID -> live QR code, printed on the invoice.
  * - HSN/SAC is required on every item (stored in item.extra.hsn).
- * - Due date and Currency live in "Optional extras" (currency defaults to INR).
- *
- * Latest change:
- *  - The invoice preview is now a MODAL (popup) on every screen size.
- *    The form is always visible and never gets hidden or swapped out, so a
- *    non-technical customer can never feel that "my details disappeared".
- *    Closing the modal returns to exactly the same form, nothing lost.
- *    (The old mobile "Fill details / See invoice" tab switch and the inline
- *    preview column are removed.)
  */
 
 const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED"];
 const LANGUAGES = ["English", "Hindi"];
 const FONTS = ["Space Grotesk", "Inter", "IBM Plex Mono", "Georgia", "Arial"];
 const TEMPLATES: { id: TemplateId; label: string; color: string }[] = [
-  { id: "minimal", label: "Minimal", color: "#0E7490" },
   { id: "premium", label: "Premium", color: "#4338CA" },
   { id: "modern", label: "Modern", color: "#2563EB" },
+  { id: "minimal", label: "Minimal", color: "#0E7490" },
 ];
+
+const EMPTY_SHIP: ShipTo = { name: "", address: "", phone: "" };
 
 /* --------------------------------- helpers -------------------------------- */
 
@@ -62,23 +61,10 @@ function lineBase(item: InvoiceState["items"][number]) {
   return (item.qty || 0) * (item.rate || 0) * (1 - (item.discountPercent || 0) / 100);
 }
 
-function localTotal(state: InvoiceState) {
-  const items = state.items.reduce((sum, item) => {
-    const base = lineBase(item);
-    const tax = state.gstMode === "none" ? 0 : (base * (item.taxPercent || 0)) / 100;
-    return sum + base + tax;
-  }, 0);
-  return items + (state.shippingCharge || 0) + (state.otherCharge || 0);
-}
-
-// calculateTotals() is read defensively: if its grand-total key differs,
-// we fall back to our own calculation so the bar never shows a wrong number.
-function pickGrandTotal(totals: unknown, fallback: number) {
-  const t = (totals ?? {}) as Record<string, unknown>;
-  for (const key of ["grandTotal", "total", "totalAmount", "grand_total", "payable", "amountDue"]) {
-    if (typeof t[key] === "number") return t[key] as number;
-  }
-  return fallback;
+function lineTotal(item: InvoiceState["items"][number], gstMode: InvoiceState["gstMode"]) {
+  const base = lineBase(item);
+  const tax = gstMode === "none" ? 0 : (base * (item.taxPercent || 0)) / 100;
+  return base + tax;
 }
 
 function makeMoney(currency: string) {
@@ -95,14 +81,106 @@ function makeMoney(currency: string) {
   return (n: number) => fmt.format(n || 0);
 }
 
+const toIso = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
 // HSN/SAC is mandatory for every item (kept in item.extra.hsn)
 const isItemFilled = (i: InvoiceState["items"][number]) =>
   i.description.trim() !== "" && (i.rate || 0) > 0 && (i.extra?.hsn || "").trim() !== "";
 
+const isUsableDraft = (d: InvoiceState) =>
+  d.seller.name.trim() !== "" || d.buyer.name.trim() !== "" || d.items.some((i) => i.description.trim() !== "");
+
+/**
+ * Initial invoice. sample=true -> pre-filled demo data (what visitors see first),
+ * sample=false -> same design/toggles but all text fields empty ("start blank").
+ */
+function createInitialState(sample: boolean): InvoiceStateX {
+  const base = createDefaultInvoiceState();
+  const today = new Date();
+  const due = new Date();
+  due.setDate(due.getDate() + 15);
+
+  const item1 = {
+    ...emptyItem(),
+    description: sample ? "Website Design" : "",
+    qty: 1,
+    rate: sample ? 25000 : 0,
+    discountPercent: 0,
+    taxPercent: 18,
+    extra: sample
+      ? { hsn: "998314", desc: "5-page responsive business website with contact form and SEO setup." }
+      : {},
+  };
+  const item2 = {
+    ...emptyItem(),
+    description: "Monthly Maintenance",
+    qty: 3,
+    rate: 2000,
+    discountPercent: 0,
+    taxPercent: 18,
+    extra: { hsn: "998313", desc: "Hosting, security updates and 5 hours of support every month." },
+  };
+
+  return {
+    ...base,
+    seller: {
+      ...base.seller,
+      name: sample ? "Sharma Enterprises" : "",
+      address: sample ? "Shop 12, Main Market, Sector 18\nNoida, Uttar Pradesh 201301" : "",
+      gstin: sample ? "09ABCDE1234F1Z5" : "",
+      email: sample ? "accounts@sharmaenterprises.in" : "",
+      phone: sample ? "+91 98765 43210" : "",
+    },
+    buyer: {
+      ...base.buyer,
+      name: sample ? "Verma Traders" : "",
+      address: sample ? "45 Civil Lines\nGhaziabad, Uttar Pradesh 201001" : "",
+      gstin: sample ? "09AAACV1234K1ZP" : "",
+      email: sample ? "accounts@vermatraders.in" : "",
+      phone: sample ? "+91 98111 22334" : "",
+    },
+    invoiceDate: toIso(today),
+    dueDate: toIso(due),
+    currency: "INR",
+    gstMode: "intra",
+    items: sample ? [item1, item2] : [item1],
+    notes: sample ? "Thank you for your business! Please include the invoice number when making payment." : "",
+    terms: sample
+      ? "Payment is due within 15 days of the invoice date. Late payments may attract interest."
+      : "",
+    payment: { ...base.payment, upiId: sample ? "yourname@upi" : "" },
+    design: { ...base.design, template: "premium", accentColor: "#4338CA", fontFamily: "Inter" },
+    optional: {
+      ...base.optional,
+      showLogo: true,
+      showSignature: true,
+      showGstin: true,
+      showDiscountColumn: true,
+      showTaxColumn: true,
+      showShipping: true,
+      showNotes: true,
+      showTerms: true,
+      showPaymentDetails: true,
+      showQr: true,
+    },
+    shipMode: (sample ? "different" : "none") as ShipMode,
+    shipTo: sample
+      ? {
+          name: "Kiran Kumari",
+          address: "Plot 21, Industrial Area Phase 2\nNoida, Uttar Pradesh 201305",
+          phone: "+91 98999 11223",
+        }
+      : { ...EMPTY_SHIP },
+  };
+}
+
 /* -------------------------------- component ------------------------------- */
 
 export default function InvoiceToolSection() {
-  const [state, setState] = useState<InvoiceState>(createDefaultInvoiceState);
+  // SSR-safe placeholder; the real (sample / draft) state is set once on the client.
+  const [state, setState] = useState<InvoiceStateX>(() => createDefaultInvoiceState());
+  const [touched, setTouched] = useState(false); // true after the visitor edits anything
   const [showPreview, setShowPreview] = useState(false);
   const [showGate, setShowGate] = useState(false);
   const [nudge, setNudge] = useState<string | null>(null);
@@ -118,7 +196,7 @@ export default function InvoiceToolSection() {
   const step2Ref = useRef<HTMLDivElement>(null);
   const step3Ref = useRef<HTMLDivElement>(null);
 
-  // Restore shared link (?draft=...) first, else the local draft. Client only, once.
+  // Restore shared link (?draft=...) first, else a real local draft, else the sample. Client only, once.
   useEffect(() => {
     if (hydrated.current) return;
     hydrated.current = true;
@@ -129,18 +207,25 @@ export default function InvoiceToolSection() {
       const restored = decodeStateFromShareParam(shared);
       if (restored) {
         setState(restored);
+        setTouched(true);
         return;
       }
     }
     const draft = loadDraftFromLocalStorage();
-    if (draft) setState(draft);
+    if (draft && isUsableDraft(draft)) {
+      setState(draft);
+      setTouched(true);
+      return;
+    }
+    setState(createInitialState(true));
   }, []);
 
-  // Auto-save draft (debounced)
+  // Auto-save draft (debounced) – only after the visitor has changed something
   useEffect(() => {
+    if (!touched) return;
     const timeout = setTimeout(() => saveDraftToLocalStorage(state), 500);
     return () => clearTimeout(timeout);
-  }, [state]);
+  }, [state, touched]);
 
   // Show the sticky bar only while the tool is on screen
   useEffect(() => {
@@ -183,17 +268,23 @@ export default function InvoiceToolSection() {
     };
   }, [showPreview]);
 
-  const totals = useMemo(() => calculateTotals(state), [state]);
+  const totals = useMemo(() => computeInvoiceTotals(state), [state]);
   const money = useMemo(() => makeMoney(state.currency), [state.currency]);
-  const grandTotal = pickGrandTotal(totals, localTotal(state));
+  const grandTotal = totals.total;
+  const ship = state.shipTo ?? EMPTY_SHIP;
+  const shipMode: ShipMode = state.shipMode ?? "none";
 
   // Progress
   const step1Done = state.seller.name.trim() !== "" && state.buyer.name.trim() !== "";
   const step2Done = state.items.some(isItemFilled);
   const ready = step1Done && step2Done;
 
-  // Funnel tracking – one-time events so GA shows where people stop
+  const upiId = state.payment.upiId || "";
+  const upiOk = isValidUpi(upiId);
+
+  // Funnel tracking – one-time events, only for REAL edits (not the pre-filled sample)
   useEffect(() => {
+    if (!touched) return;
     if (step1Done && !firedSteps.current.has("s1")) {
       firedSteps.current.add("s1");
       track("invoice_step_1_done");
@@ -206,7 +297,7 @@ export default function InvoiceToolSection() {
       firedSteps.current.add("ready");
       track("invoice_ready");
     }
-  }, [step1Done, step2Done, ready]);
+  }, [touched, step1Done, step2Done, ready]);
 
   /* ----------------------------- state mutators ----------------------------- */
 
@@ -217,16 +308,17 @@ export default function InvoiceToolSection() {
     track(event, extra);
   };
 
-  const mutate = (fn: (prev: InvoiceState) => InvoiceState) => {
+  const mutate = (fn: (prev: InvoiceStateX) => InvoiceStateX) => {
     if (!started.current) {
       started.current = true;
       track("invoice_start");
     }
+    setTouched(true);
     setNudge(null);
     setState(fn);
   };
 
-  const patch = (p: Partial<InvoiceState>) => mutate((prev) => ({ ...prev, ...p }));
+  const patch = (p: Partial<InvoiceStateX>) => mutate((prev) => ({ ...prev, ...p }));
 
   const updateItem = (id: string, p: Partial<InvoiceState["items"][number]>) =>
     mutate((prev) => ({
@@ -280,12 +372,26 @@ export default function InvoiceToolSection() {
     patch({ signatureDataUrl: await fileToDataUrl(file) });
   };
 
+  const patchShip = (p: Partial<ShipTo>) =>
+    mutate((prev) => ({ ...prev, shipTo: { ...EMPTY_SHIP, ...(prev.shipTo ?? {}), ...p } }));
+
+  // Clear the pre-filled sample (no confirm needed: nothing of the visitor's is lost)
+  const handleClearSample = () => {
+    clearDraftFromLocalStorage();
+    started.current = false;
+    firedSteps.current = new Set();
+    setTouched(false);
+    setState(createInitialState(false));
+    scrollTo(step1Ref);
+  };
+
   const handleClearDraft = () => {
     if (!window.confirm("Clear everything and start a new invoice?")) return;
     clearDraftFromLocalStorage();
     started.current = false;
     firedSteps.current = new Set();
-    setState(createDefaultInvoiceState());
+    setTouched(false);
+    setState(createInitialState(false));
   };
 
   const scrollTo = (ref: React.RefObject<HTMLDivElement | null>) => {
@@ -294,13 +400,13 @@ export default function InvoiceToolSection() {
 
   // Open the live invoice preview in a modal (the form stays untouched behind it)
   const handleViewInvoice = () => {
-    fireOnce("view_invoice", { invoice_ready: ready });
+    fireOnce("view_invoice", { invoice_ready: touched && ready });
     setShowPreview(true);
   };
 
   // Main CTA: straight to the register page, nothing in between
   const handleDownload = () => {
-    track("download_pdf_click", { invoice_ready: ready });
+    track("download_pdf_click", { invoice_ready: touched && ready });
     // Fires on every click. We wait for GTM to finish (max 500ms) before leaving the page,
     // so the Google Ads tag is never cut off by the redirect.
     let done = false;
@@ -314,7 +420,7 @@ export default function InvoiceToolSection() {
     w.dataLayer = w.dataLayer || [];
     w.dataLayer.push({
       event: "download_invoice_pdf",
-      invoice_ready: ready,
+      invoice_ready: touched && ready,
       eventCallback: go,
       eventTimeout: 500,
     });
@@ -349,7 +455,6 @@ export default function InvoiceToolSection() {
           #izy-invoice-print-area,
           #izy-invoice-print-area * {
             visibility: visible;
-            color: black !important;
           }
           .izy-fit-inner {
             transform: none !important;
@@ -411,6 +516,35 @@ export default function InvoiceToolSection() {
               if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") fireOnce("start_invoicing");
             }}
           >
+            {/* Sample banner: shown until the visitor changes something */}
+            {!touched && (
+              <div className="rounded-xl border border-cyan-400/30 bg-cyan-400/[0.07] p-4">
+                <p className="text-sm font-semibold text-cyan-100">
+                  We&apos;ve filled in a sample invoice for you
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-white/65">
+                  Tap <span className="font-semibold text-white/85">Preview</span> to see how it looks, then
+                  replace the sample details with your own. Everything below can be edited.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleViewInvoice}
+                    className="rounded-lg bg-cyan-400 px-4 py-2 text-xs font-semibold text-[#0A0E1A] hover:bg-cyan-300"
+                  >
+                    Preview sample now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearSample}
+                    className="rounded-lg border border-white/20 px-4 py-2 text-xs font-medium text-white/80 hover:bg-white/5"
+                  >
+                    Clear sample &amp; start blank
+                  </button>
+                </div>
+              </div>
+            )}
+
             {nudge && (
               <div
                 role="alert"
@@ -448,12 +582,85 @@ export default function InvoiceToolSection() {
                       placeholder="e.g. Verma Traders"
                     />
                     <TextArea
-                      label="Client address"
+                      label="Client address (billing)"
                       value={state.buyer.address}
                       onChange={(v) => patch({ buyer: { ...state.buyer, address: v } })}
                       rows={2}
                     />
                   </div>
+                </div>
+
+                {/* Delivery address (optional, compact) */}
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2.5">
+                  {shipMode === "none" ? (
+                    <button
+                      type="button"
+                      onClick={() => patch({ shipMode: "same" })}
+                      className="text-xs font-medium text-cyan-300 hover:text-cyan-200"
+                    >
+                      + Add delivery address <span className="font-normal text-white/40">(optional)</span>
+                    </button>
+                  ) : (
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-white/70">Delivery address</span>
+                        <button
+                          type="button"
+                          onClick={() => patch({ shipMode: "none" })}
+                          className="text-[11px] text-white/45 hover:text-white/80"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                      <div className="mt-2 grid grid-cols-2 gap-2">
+                        {(
+                          [
+                            ["same", "Same as billing"],
+                            ["different", "Different address"],
+                          ] as [ShipMode, string][]
+                        ).map(([mode, text]) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            aria-pressed={shipMode === mode}
+                            onClick={() => patch({ shipMode: mode })}
+                            className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                              shipMode === mode
+                                ? "border-cyan-400/60 bg-cyan-400/10 text-cyan-200"
+                                : "border-white/10 text-white/60 hover:border-white/25"
+                            }`}
+                          >
+                            {text}
+                          </button>
+                        ))}
+                      </div>
+
+                      {shipMode === "different" && (
+                        <div className="mt-3 space-y-3">
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <TextField
+                              label="Ship-to name"
+                              value={ship.name}
+                              onChange={(v) => patchShip({ name: v })}
+                              placeholder="Receiver / site name"
+                            />
+                            <TextField
+                              label="Ship-to phone"
+                              type="tel"
+                              value={ship.phone}
+                              onChange={(v) => patchShip({ phone: v })}
+                            />
+                          </div>
+                          <TextArea
+                            label="Ship-to address"
+                            value={ship.address}
+                            onChange={(v) => patchShip({ address: v })}
+                            rows={2}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -542,7 +749,7 @@ export default function InvoiceToolSection() {
                           autoFocus={item.id === focusId}
                           onChange={(e) => updateItem(item.id, { description: e.target.value })}
                           placeholder={index === 0 ? "e.g. Website design" : "Item / service"}
-                          aria-label={`Item ${index + 1} description`}
+                          aria-label={`Item ${index + 1} name`}
                           className="min-w-0 flex-1 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-cyan-400/60 focus:outline-none"
                         />
                         {state.items.length > 1 && (
@@ -556,6 +763,14 @@ export default function InvoiceToolSection() {
                           </button>
                         )}
                       </div>
+
+                      <input
+                        value={item.extra?.desc || ""}
+                        onChange={(e) => updateItem(item.id, { extra: { ...item.extra, desc: e.target.value } })}
+                        placeholder="Short description (optional)"
+                        aria-label={`Item ${index + 1} description`}
+                        className="mt-2 w-full min-w-0 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-2 text-xs text-white placeholder:text-white/30 focus:border-cyan-400/60 focus:outline-none"
+                      />
 
                       <label className="mt-2 block">
                         <span className="mb-1 block text-[11px] text-white/60">
@@ -615,7 +830,8 @@ export default function InvoiceToolSection() {
                       )}
 
                       <div className="mt-2 text-right text-xs text-white/50">
-                        Amount <span className="font-semibold text-white/90">{money(lineBase(item))}</span>
+                        Amount{state.gstMode !== "none" ? " (incl. tax)" : ""}{" "}
+                        <span className="font-semibold text-white/90">{money(lineTotal(item, state.gstMode))}</span>
                       </div>
                     </div>
                   ))}
@@ -694,8 +910,45 @@ export default function InvoiceToolSection() {
 
             {/* STEP 3 */}
             <div ref={step3Ref} className="scroll-mt-24">
-              <StepTitle n={3} title="Download your invoice" done={false} />
-              <div className="mt-4 space-y-3">
+              <StepTitle n={3} title="Get paid faster & download" done={false} />
+              <div className="mt-4 space-y-4">
+                {/* UPI -> live QR */}
+                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                  <div className="flex items-start gap-4">
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <p className="text-sm font-medium text-white">Add a UPI QR code to your invoice</p>
+                      <TextField
+                        label="Your UPI ID"
+                        value={upiId}
+                        onChange={(v) => patch({ payment: { ...state.payment, upiId: v.trim() } })}
+                        placeholder="yourname@upi"
+                      />
+                      <p className={`text-[11px] ${upiId && !upiOk ? "text-amber-300" : "text-white/50"}`}>
+                        {upiId && !upiOk
+                          ? "That doesn't look like a UPI ID yet. It looks like name@bank."
+                          : "Clients scan the QR on your invoice and pay you instantly."}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-center">
+                      <div className="flex h-[96px] w-[96px] items-center justify-center rounded-lg bg-white p-2">
+                        {upiOk ? (
+                          <QRCodeSVG
+                            value={buildUpiUrl(upiId, state.seller.name || "", totals.balance)}
+                            size={80}
+                            level="M"
+                          />
+                        ) : (
+                          <span className="px-1 text-[10px] leading-tight text-gray-400">QR appears here</span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-[10px] text-white/45">Scan to pay</div>
+                    </div>
+                  </div>
+                  {state.currency !== "INR" && (
+                    <p className="mt-2 text-[11px] text-amber-300">UPI QR is shown only when currency is INR.</p>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   onClick={handleViewInvoice}
@@ -737,7 +990,7 @@ export default function InvoiceToolSection() {
                 </div>
               </Details>
 
-              <Details title="Payment details & UPI QR" hint="Get paid faster">
+              <Details title="Bank details" hint="Optional, shown next to the QR">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <TextField
                     label="Bank name"
@@ -760,15 +1013,6 @@ export default function InvoiceToolSection() {
                     onChange={(v) => patch({ payment: { ...state.payment, ifsc: v } })}
                   />
                 </div>
-                <TextField
-                  label="UPI ID"
-                  value={state.payment.upiId}
-                  onChange={(v) => patch({ payment: { ...state.payment, upiId: v } })}
-                  placeholder="yourname@upi"
-                />
-                <p className="text-[11px] text-white/50">
-                  A payment QR code appears on the invoice when a UPI ID is added.
-                </p>
               </Details>
 
               <Details title="Notes, terms & signature">
@@ -915,7 +1159,7 @@ export default function InvoiceToolSection() {
           <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="text-[11px] text-white/50">
-                {ready ? "Invoice total" : step1Done ? "Next: add an item" : "Next: add names"}
+                {!touched ? "Sample invoice total" : ready ? "Invoice total" : step1Done ? "Next: add an item" : "Next: add names"}
               </div>
               <div className="truncate font-[Space_Grotesk] text-lg font-semibold text-white">
                 {money(grandTotal)}
@@ -949,62 +1193,62 @@ export default function InvoiceToolSection() {
       {showPreview &&
         typeof document !== "undefined" &&
         createPortal(
-        <div
-          className="fixed inset-0 flex items-stretch justify-center bg-black/80 sm:items-center sm:p-6"
-          style={{ zIndex: 2147483647 }}
-          onClick={() => setShowPreview(false)}
-        >
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="izy-preview-title"
-            onClick={(e) => e.stopPropagation()}
-            className="flex h-full w-full max-w-4xl flex-col overflow-hidden bg-gray-100 shadow-2xl sm:h-auto sm:max-h-full sm:rounded-2xl"
+            className="fixed inset-0 flex items-stretch justify-center bg-black/80 sm:items-center sm:p-6"
+            style={{ zIndex: 2147483647 }}
+            onClick={() => setShowPreview(false)}
           >
-            <div className="no-print flex items-center justify-between gap-3 border-b border-white/10 bg-[#0F1524] px-4 py-3">
-              <h3 id="izy-preview-title" className="font-[Space_Grotesk] text-base font-semibold text-white sm:text-lg">
-                Invoice preview
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowPreview(false)}
-                aria-label="Close preview"
-                className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/15 px-3 text-sm font-medium text-white/80 hover:bg-white/10 hover:text-white"
-              >
-                <span aria-hidden="true">✕</span> Close
-              </button>
-            </div>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="izy-preview-title"
+              onClick={(e) => e.stopPropagation()}
+              className="flex h-full w-full max-w-4xl flex-col overflow-hidden bg-gray-100 shadow-2xl sm:h-auto sm:max-h-full sm:rounded-2xl"
+            >
+              <div className="no-print flex items-center justify-between gap-3 border-b border-white/10 bg-[#0F1524] px-4 py-3">
+                <h3 id="izy-preview-title" className="font-[Space_Grotesk] text-base font-semibold text-white sm:text-lg">
+                  {touched ? "Your invoice will look like this" : "Sample invoice preview"}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowPreview(false)}
+                  aria-label="Close preview"
+                  className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/15 px-3 text-sm font-medium text-white/80 hover:bg-white/10 hover:text-white"
+                >
+                  <span aria-hidden="true">✕</span> Close
+                </button>
+              </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-6" style={{ color: "black" }}>
-              {isDesktop ? (
-                <InvoicePreview state={state} />
-              ) : (
-                <FitToWidth>
+              <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-6" style={{ color: "black" }}>
+                {isDesktop ? (
                   <InvoicePreview state={state} />
-                </FitToWidth>
-              )}
-            </div>
+                ) : (
+                  <FitToWidth>
+                    <InvoicePreview state={state} />
+                  </FitToWidth>
+                )}
+              </div>
 
-            <div className="no-print grid grid-cols-2 gap-2 border-t border-white/10 bg-[#0F1524] p-3 sm:p-4">
-              <button
-                type="button"
-                onClick={() => setShowPreview(false)}
-                className="rounded-xl border border-white/20 px-4 py-3 text-sm font-semibold text-white/85 hover:bg-white/5"
-              >
-                ← Back to edit
-              </button>
-              <button
-                type="button"
-                onClick={handleDownload}
-                className="rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 px-4 py-3 text-sm font-semibold text-[#0A0E1A]"
-              >
-                Download PDF
-              </button>
+              <div className="no-print grid grid-cols-2 gap-2 border-t border-white/10 bg-[#0F1524] p-3 sm:p-4">
+                <button
+                  type="button"
+                  onClick={() => setShowPreview(false)}
+                  className="rounded-xl border border-white/20 px-4 py-3 text-sm font-semibold text-white/85 hover:bg-white/5"
+                >
+                  ← {touched ? "Back to edit" : "Edit details"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  className="rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 px-4 py-3 text-sm font-semibold text-[#0A0E1A]"
+                >
+                  Download PDF
+                </button>
+              </div>
             </div>
-          </div>
-        </div>,
-        document.body
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* "Your invoice is ready" dialog */}
       {showGate && (
@@ -1110,8 +1354,8 @@ function DesignOptions({
   patch,
   toggleOptional,
 }: {
-  state: InvoiceState;
-  patch: (p: Partial<InvoiceState>) => void;
+  state: InvoiceStateX;
+  patch: (p: Partial<InvoiceStateX>) => void;
   toggleOptional: (key: keyof OptionalFieldToggles) => void;
 }) {
   const optionalLabels: { key: keyof OptionalFieldToggles; label: string }[] = [
@@ -1119,11 +1363,11 @@ function DesignOptions({
     { key: "showSignature", label: "Show signature" },
     { key: "showGstin", label: "Show GSTIN" },
     { key: "showDiscountColumn", label: "Show discount column" },
-    { key: "showTaxColumn", label: "Show tax column" },
+    { key: "showTaxColumn", label: "Show tax columns" },
     { key: "showShipping", label: "Show shipping charge" },
     { key: "showNotes", label: "Show notes" },
     { key: "showTerms", label: "Show terms & conditions" },
-    { key: "showPaymentDetails", label: "Show payment details" },
+    { key: "showPaymentDetails", label: "Show bank details" },
     { key: "showQr", label: "Show UPI QR code" },
   ];
 

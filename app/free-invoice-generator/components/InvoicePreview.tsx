@@ -1,20 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import type { InvoiceState } from "./invoiceTypes";
 
 /**
- * Invoicezy – live invoice preview
+ * Invoicezy – live invoice preview (hero-style design)
  *
- * - The invoice is always drawn as a real A4-style sheet (794px wide) and is
- *   scaled to fit the screen, so on a phone the customer sees the WHOLE invoice
- *   exactly as it will print, never a squeezed or broken layout.
- * - Zoom controls (+ / − / Fit) and double-tap zoom let people read every detail.
+ * - Always drawn as a real A4-style sheet (794px wide) and scaled to fit the screen.
+ * - Layout matches the hero sample: header, date band, party boxes, itemised table,
+ *   QR + signature, summary box, amount in words, notes & terms.
+ * - Parties: with a ship-to address -> Bill To (left) + Ship To (right);
+ *   without -> From (left) + Bill To (right).
+ * - UPI QR is generated from the UPI ID (qrcode.react).
  * - Three templates (premium / modern / minimal) driven by state.design.
- * - Logo & signature images are size-capped with INLINE styles (no Tailwind
- *   dependency), so a huge upload can never stretch the invoice.
- * - Pass `onChange` to enable the "Remove logo / Remove signature" buttons.
- * - HSN/SAC column is shown for every item (read from item.extra.hsn).
+ * - HSN/SAC is read from item.extra.hsn, optional description from item.extra.desc.
  */
 
 export const INVOICE_PAGE_WIDTH = 794;
@@ -25,14 +25,19 @@ const LOGO_MAX_H = 64;
 const SIGN_MAX_W = 200;
 const SIGN_MAX_H = 64;
 
+/* ------------------------------- extra types ------------------------------ */
+
+export type ShipTo = { name: string; address: string; phone: string };
+export type ShipMode = "none" | "same" | "different";
+export type InvoiceStateX = InvoiceState & { shipMode?: ShipMode; shipTo?: ShipTo };
+
 /* --------------------------- image upload helper --------------------------- */
 
 /**
  * Use this in your upload handler so big images are shrunk BEFORE they are
- * stored in state (smaller data URL, faster preview/PDF, no layout issues):
- *
- *   const url = await resizeImageToDataUrl(file, 400, 400);          // logo
- *   const url = await resizeImageToDataUrl(file, 500, 200);          // signature
+ * stored in state:
+ *   const url = await resizeImageToDataUrl(file, 400, 400);   // logo
+ *   const url = await resizeImageToDataUrl(file, 500, 200);   // signature
  */
 export function resizeImageToDataUrl(
   file: File,
@@ -70,6 +75,20 @@ export function resizeImageToDataUrl(
     };
     img.src = objectUrl;
   });
+}
+
+/* ---------------------------------- UPI ---------------------------------- */
+
+export function isValidUpi(id: string | undefined | null) {
+  return /^[a-zA-Z0-9._-]{2,}@[a-zA-Z][a-zA-Z0-9]{1,}$/.test((id || "").trim());
+}
+
+export function buildUpiUrl(upiId: string, payeeName: string, amount: number) {
+  const parts = [`pa=${encodeURIComponent(upiId.trim())}`];
+  if (payeeName.trim()) parts.push(`pn=${encodeURIComponent(payeeName.trim())}`);
+  if (amount > 0) parts.push(`am=${amount.toFixed(2)}`);
+  parts.push("cu=INR");
+  return `upi://pay?${parts.join("&")}`;
 }
 
 /* --------------------------------- totals --------------------------------- */
@@ -168,45 +187,52 @@ function amountInWords(amount: number) {
   const cents = Math.round(Math.abs(amount) * 100);
   const rupees = Math.floor(cents / 100);
   const paise = cents % 100;
-  let s = `Rupees ${rupeesInWords(rupees)}`;
+  let s = `Indian Rupees ${rupeesInWords(rupees)}`;
   if (paise) s += ` and ${below100(paise)} Paise`;
   return `${s} Only`;
 }
 
 const LABELS = {
   English: {
-    invoice: "INVOICE", from: "From", billTo: "Bill to", invoiceNo: "Invoice no.", date: "Issue date",
-    due: "Due date", status: "Status", desc: "Description", hsn: "HSN/SAC", qty: "Qty", rate: "Rate", discount: "Disc.",
-    tax: "Tax", amount: "Amount", subtotal: "Subtotal", discountLbl: "Discount", cgst: "CGST", sgst: "SGST",
-    igst: "IGST", shipping: "Shipping", other: "Other charges", roundOff: "Round off", total: "Total",
-    paid: "Paid", balance: "Balance due", notes: "Notes", terms: "Terms & conditions",
-    payment: "Payment details", bank: "Bank", holder: "Account holder", accNo: "Account no.", ifsc: "IFSC",
-    upi: "UPI ID", sign: "Authorised signatory", words: "Amount in words", gstin: "GSTIN",
-    paidS: "Paid", unpaidS: "Unpaid", partialS: "Part paid", thanks: "Thank you for your business",
+    invoice: "INVOICE", from: "From", billTo: "Bill to", shipTo: "Ship to", date: "Issue date",
+    due: "Due date", amountDue: "Amount due", desc: "Description", hsn: "HSN/SAC", qty: "Qty", rate: "Rate",
+    discount: "Disc.", taxable: "Taxable", amount: "Amount", subtotal: "Subtotal", discountLbl: "Discount",
+    cgst: "CGST", sgst: "SGST", igst: "IGST", totalTax: "Total tax", shipping: "Shipping",
+    other: "Other charges", roundOff: "Round off", grand: "Grand total", paid: "Paid", balance: "Total due",
+    notes: "Notes", terms: "Terms & conditions", payment: "Payment details", scan: "Scan to pay",
+    bank: "Bank", holder: "Account holder", accNo: "Account no.", ifsc: "IFSC", upi: "UPI ID",
+    sign: "Authorised signature", words: "Total amount in words", gstin: "GSTIN",
+    paidS: "PAID", unpaidS: "UNPAID", partialS: "PART PAID", thanks: "Thank you for your business",
     placeholderSeller: "Your business name", placeholderBuyer: "Client name", placeholderItem: "Item description",
+    addShip: "Add delivery address",
   },
   Hindi: {
-    invoice: "इनवॉइस", from: "विक्रेता", billTo: "ग्राहक", invoiceNo: "इनवॉइस नं.", date: "दिनांक",
-    due: "देय तिथि", status: "स्थिति", desc: "विवरण", hsn: "HSN/SAC", qty: "मात्रा", rate: "दर", discount: "छूट",
-    tax: "कर", amount: "राशि", subtotal: "उप-योग", discountLbl: "कुल छूट", cgst: "CGST", sgst: "SGST",
-    igst: "IGST", shipping: "शिपिंग", other: "अन्य शुल्क", roundOff: "राउंड ऑफ", total: "कुल राशि",
-    paid: "भुगतान किया", balance: "बकाया राशि", notes: "नोट्स", terms: "नियम व शर्तें",
-    payment: "भुगतान विवरण", bank: "बैंक", holder: "खाता धारक", accNo: "खाता संख्या", ifsc: "IFSC",
-    upi: "UPI ID", sign: "अधिकृत हस्ताक्षर", words: "राशि शब्दों में", gstin: "GSTIN",
+    invoice: "इनवॉइस", from: "विक्रेता", billTo: "ग्राहक", shipTo: "डिलीवरी पता", date: "दिनांक",
+    due: "देय तिथि", amountDue: "देय राशि", desc: "विवरण", hsn: "HSN/SAC", qty: "मात्रा", rate: "दर",
+    discount: "छूट", taxable: "कर योग्य", amount: "राशि", subtotal: "उप-योग", discountLbl: "कुल छूट",
+    cgst: "CGST", sgst: "SGST", igst: "IGST", totalTax: "कुल कर", shipping: "शिपिंग",
+    other: "अन्य शुल्क", roundOff: "राउंड ऑफ", grand: "कुल योग", paid: "भुगतान किया", balance: "बकाया राशि",
+    notes: "नोट्स", terms: "नियम व शर्तें", payment: "भुगतान विवरण", scan: "भुगतान के लिए स्कैन करें",
+    bank: "बैंक", holder: "खाता धारक", accNo: "खाता संख्या", ifsc: "IFSC", upi: "UPI ID",
+    sign: "अधिकृत हस्ताक्षर", words: "कुल राशि शब्दों में", gstin: "GSTIN",
     paidS: "भुगतान हो गया", unpaidS: "बकाया", partialS: "आंशिक भुगतान", thanks: "आपके व्यवसाय के लिए धन्यवाद",
     placeholderSeller: "आपके व्यवसाय का नाम", placeholderBuyer: "ग्राहक का नाम", placeholderItem: "वस्तु / सेवा का विवरण",
+    addShip: "डिलीवरी पता जोड़ें",
   },
 };
 
-/**
- * UPI QR slot.
- * The old preview drew a scannable QR here. Paste the same QR code you used
- * before (for example <QRCodeSVG value={upiUrl} size={92} />) and return it.
- */
-function UpiQr({ upiUrl }: { upiUrl: string }) {
-  void upiUrl;
-  return null;
-}
+const INK = "#111827";
+const MUTE = "#6b7280";
+const SOFT = "#9ca3af";
+const LINE = "#e5e7eb";
+const ZEBRA = "#f8fafc";
+const NAVY = "#1e1b4b";
+
+const splitLines = (s: string | undefined) =>
+  (s || "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
 
 /* -------------------------------- component ------------------------------- */
 
@@ -214,7 +240,7 @@ export default function InvoicePreview({
   state,
   onChange,
 }: {
-  state: InvoiceState;
+  state: InvoiceStateX;
   /** Optional. When provided, "Remove logo" / "Remove signature" buttons appear under the preview. */
   onChange?: (patch: Partial<InvoiceState>) => void;
 }) {
@@ -256,50 +282,96 @@ export default function InvoicePreview({
   const accent = state.design.accentColor || "#4338CA";
   const tpl = state.design.template;
   const font = state.design.fontFamily || "Inter";
+  const displayFont = font === "Inter" || font === "Space Grotesk" ? "Space Grotesk" : font;
+  const bodyStack = `"${font}", "Inter", ui-sans-serif, system-ui, "Noto Sans Devanagari", sans-serif`;
+  const displayStack = `"${displayFont}", "Inter", ui-sans-serif, system-ui, "Noto Sans Devanagari", sans-serif`;
+  const tint = `${accent}14`;
+  const tintBorder = `${accent}30`;
 
+  const gstOn = state.gstMode !== "none";
+  const intra = state.gstMode === "intra";
   const showDisc = !!opt.showDiscountColumn;
-  const showTax = !!opt.showTaxColumn && state.gstMode !== "none";
+  const showTax = !!opt.showTaxColumn && gstOn;
   const customCols = state.customColumns;
   const validCustomFields = state.customFields.filter((f) => f.label.trim() && f.value.trim());
 
   const pay = state.payment;
   const hasBank = !!(pay.bankName || pay.accountName || pay.accountNumber || pay.ifsc);
-  const hasPayment = !!opt.showPaymentDetails && (hasBank || !!pay.upiId);
-  const upiUrl = pay.upiId
-    ? `upi://pay?pa=${encodeURIComponent(pay.upiId)}&pn=${encodeURIComponent(state.seller.name || "")}&am=${t.balance.toFixed(2)}&cu=INR`
-    : "";
+  const showBank = !!opt.showPaymentDetails && hasBank;
+  const upiValid = isValidUpi(pay.upiId);
+  const showQr = !!opt.showQr && state.currency === "INR" && upiValid;
+  const showPaymentBox = showBank || showQr;
+  const upiUrl = showQr ? buildUpiUrl(pay.upiId, state.seller.name || "", t.balance) : "";
+
+  // Ship To is shown ONLY when the visitor adds a delivery address.
+  //  - "same"      -> Ship To repeats the billing details
+  //  - "different" -> Ship To uses the separate delivery details
+  const ship = state.shipTo;
+  const shipMode = state.shipMode ?? "none";
+  const shipOn = shipMode !== "none";
+  const shipName = shipMode === "same" ? state.buyer.name : ship?.name || "";
+  const shipLines = (
+    shipMode === "same"
+      ? [...splitLines(state.buyer.address), state.buyer.phone || ""]
+      : [...splitLines(ship?.address), ship?.phone || ""]
+  ).filter(Boolean);
 
   const statusMeta =
     state.status === "paid"
       ? { text: L.paidS, bg: "#DCFCE7", fg: "#166534" }
       : state.status === "partial"
         ? { text: L.partialS, bg: "#FEF3C7", fg: "#92400E" }
-        : { text: L.unpaidS, bg: "#FEE2E2", fg: "#991B1B" };
+        : null;
 
-  const headerStyle: React.CSSProperties =
-    tpl === "premium"
-      ? { background: accent, color: "#fff" }
-      : tpl === "modern"
-        ? { background: `${accent}14`, borderLeft: `10px solid ${accent}` }
-        : { borderBottom: `2px solid ${accent}` };
-  const titleColor = tpl === "premium" ? "#fff" : accent;
+  const hasLogo = !!state.logoDataUrl;
+  const hasSignature = !!state.signatureDataUrl;
 
-  const thStyle: React.CSSProperties =
+  const label: CSSProperties = {
+    fontSize: 9.5,
+    fontWeight: 700,
+    letterSpacing: state.language === "Hindi" ? 0 : "0.08em",
+    color: accent,
+    textTransform: "uppercase",
+  };
+
+  /* table styling per template */
+  const headRow: CSSProperties =
     tpl === "premium"
       ? { background: accent, color: "#fff" }
       : tpl === "modern"
         ? { background: `${accent}1A`, color: accent }
         : { borderBottom: `2px solid ${accent}`, color: accent };
+  const th = (align: "left" | "right"): CSSProperties => ({
+    padding: "10px 6px",
+    textAlign: align,
+    fontSize: 9.5,
+    fontWeight: 700,
+    letterSpacing: state.language === "Hindi" ? 0 : "0.05em",
+    textTransform: "uppercase",
+    color: "inherit",
+  });
+  const td = (align: "left" | "right"): CSSProperties => ({
+    padding: "12px 6px",
+    textAlign: align,
+    fontSize: 11,
+    color: MUTE,
+    verticalAlign: "top",
+  });
+
+  /* column widths (description takes the rest) */
+  const cols: number[] = [64, 36, 84];
+  if (showDisc) cols.push(58);
+  if (showTax) cols.push(84, ...(intra ? [66, 66] : [74]));
+  customCols.forEach(() => cols.push(70));
+  cols.push(94);
+
+  const sellerLines = splitLines(state.seller.address);
+  const contact = [state.seller.phone, state.seller.email].filter(Boolean).join("  |  ");
 
   const zoomBtn =
     "flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 bg-white text-lg font-semibold text-gray-700 active:bg-gray-100 disabled:opacity-40";
 
-  const muted = (text: string) => <span style={{ opacity: 0.5 }}>{text}</span>;
-
-  const hasLogo = !!state.logoDataUrl;
-  const hasSignature = !!state.signatureDataUrl;
-
-  const removeBtnStyle: React.CSSProperties = {
+  const removeBtnStyle: CSSProperties = {
     border: "1px solid #FCA5A5",
     background: "#FEF2F2",
     color: "#B91C1C",
@@ -310,11 +382,21 @@ export default function InvoicePreview({
     cursor: "pointer",
   };
 
+  const muted = (text: string) => <span style={{ opacity: 0.5 }}>{text}</span>;
+
+  const bandStyle: CSSProperties =
+    tpl === "minimal"
+      ? { borderTop: `1px solid ${LINE}`, borderBottom: `1px solid ${LINE}` }
+      : { borderTop: `3px solid ${accent}`, background: tint };
+
+  const hasNotes = !!opt.showNotes && !!state.notes.trim();
+  const hasTerms = !!opt.showTerms && !!state.terms.trim();
+
   return (
     <div>
       {/* Zoom controls */}
       <div className="no-print mb-3 flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold text-white">Invoice preview</span>
+        <span className="text-sm font-semibold text-gray-800">Invoice preview</span>
         <div className="flex items-center gap-1.5" role="group" aria-label="Zoom">
           <button
             type="button"
@@ -357,280 +439,423 @@ export default function InvoicePreview({
           <div
             id="izy-invoice-print-area"
             ref={pageRef}
-            className="flex flex-col border border-gray-200 bg-white text-[13px] leading-[1.55] text-gray-900 shadow-md"
             style={{
               width: INVOICE_PAGE_WIDTH,
               minHeight: PAGE_MIN_HEIGHT,
               transform: `scale(${scale})`,
               transformOrigin: "top left",
-              fontFamily: `"${font}", ui-sans-serif, system-ui, "Noto Sans Devanagari", sans-serif`,
+              display: "flex",
+              flexDirection: "column",
+              boxSizing: "border-box",
+              background: "#fff",
+              color: INK,
+              fontFamily: bodyStack,
+              padding: "40px 0 0",
+              border: `1px solid ${LINE}`,
+              boxShadow: "0 4px 16px rgba(0,0,0,0.08)",
             }}
           >
             {/* Header */}
-            <header className="flex items-center justify-between gap-6 px-10 py-8" style={headerStyle}>
-              <div className="flex min-w-0 items-center gap-4">
-                {opt.showLogo && hasLogo && (
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                gap: 24,
+                padding: "0 40px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 20, minWidth: 0 }}>
+                {opt.showLogo &&
+                  (hasLogo ? (
+                    <div
+                      style={{
+                        flexShrink: 0,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        height: LOGO_MAX_H + 8,
+                        maxWidth: LOGO_MAX_W + 8,
+                        padding: 4,
+                        boxSizing: "border-box",
+                        overflow: "hidden",
+                        borderRadius: 8,
+                      }}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={state.logoDataUrl as string}
+                        alt=""
+                        style={{
+                          display: "block",
+                          width: "auto",
+                          height: "auto",
+                          maxWidth: LOGO_MAX_W,
+                          maxHeight: LOGO_MAX_H,
+                          objectFit: "contain",
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        flexShrink: 0,
+                        width: 62,
+                        height: 62,
+                        borderRadius: "50%",
+                        background: tint,
+                        border: `2px solid ${accent}`,
+                        color: accent,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontFamily: displayStack,
+                        fontSize: 28,
+                        fontWeight: 800,
+                      }}
+                    >
+                      {(state.seller.name.trim()[0] || "I").toUpperCase()}
+                    </div>
+                  ))}
+                <div style={{ minWidth: 0 }}>
                   <div
                     style={{
-                      flexShrink: 0,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      height: LOGO_MAX_H + 8,
-                      maxWidth: LOGO_MAX_W + 8,
-                      padding: 4,
-                      boxSizing: "border-box",
-                      overflow: "hidden",
-                      borderRadius: 8,
-                      background: "#fff",
+                      fontFamily: displayStack,
+                      fontSize: 22,
+                      fontWeight: 700,
+                      lineHeight: 1.25,
+                      wordBreak: "break-word",
                     }}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={state.logoDataUrl as string}
-                      alt=""
-                      style={{
-                        display: "block",
-                        width: "auto",
-                        height: "auto",
-                        maxWidth: LOGO_MAX_W,
-                        maxHeight: LOGO_MAX_H,
-                        objectFit: "contain",
-                      }}
-                    />
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <div className="break-words text-[22px] font-bold leading-tight">
                     {state.seller.name || muted(L.placeholderSeller)}
                   </div>
-                  {opt.showGstin && state.seller.gstin && (
-                    <div className="mt-1 text-xs" style={{ opacity: 0.85 }}>
-                      {L.gstin}: {state.seller.gstin}
-                    </div>
-                  )}
+                  <div style={{ marginTop: 6 }}>
+                    {sellerLines.map((l, i) => (
+                      <div key={i} style={{ fontSize: 11, color: MUTE, lineHeight: 1.75 }}>
+                        {l}
+                      </div>
+                    ))}
+                    {contact && <div style={{ fontSize: 11, color: MUTE, lineHeight: 1.75 }}>{contact}</div>}
+                  </div>
                 </div>
               </div>
-              <div className="shrink-0 text-right">
+
+              <div style={{ textAlign: "right", flexShrink: 0 }}>
                 <div
-                  className="text-[32px] font-extrabold leading-none"
-                  style={{ color: titleColor, letterSpacing: state.language === "Hindi" ? 0 : "0.1em" }}
+                  style={{
+                    fontFamily: displayStack,
+                    fontSize: 26,
+                    fontWeight: 800,
+                    letterSpacing: state.language === "Hindi" ? 0 : "0.2em",
+                    color: tpl === "premium" ? NAVY : accent,
+                    marginRight: state.language === "Hindi" ? 0 : -4,
+                  }}
                 >
                   {L.invoice}
                 </div>
-                <div className="mt-2 text-sm font-medium" style={{ color: titleColor, opacity: 0.9 }}>
-                  #{state.invoiceNumber || "—"}
+                <div style={{ height: 3, width: 84, background: accent, marginLeft: "auto", marginTop: 5 }} />
+                <div style={{ marginTop: 10, fontSize: 13, fontWeight: 700, color: accent }}>
+                  {state.invoiceNumber || "—"}
                 </div>
-              </div>
-            </header>
-
-            <main className="flex-1 px-10 pb-6 pt-7">
-              {/* Meta strip */}
-              <div
-                className="grid grid-cols-4 gap-4 rounded-xl px-5 py-4 mt-5"
-                style={{ background: `${accent}0F`, border: `1px solid ${accent}26` }}
-              >
-                <Meta label={L.invoiceNo} value={state.invoiceNumber || "—"} />
-                <Meta label={L.date} value={formatDate(state.invoiceDate)} />
-                <Meta label={L.due} value={formatDate(state.dueDate)} />
-                <div>
-                  <div className="text-[11px] font-medium text-gray-500">{L.status}</div>
+                {opt.showGstin && state.seller.gstin && (
+                  <div style={{ marginTop: 2, fontSize: 10.5, color: SOFT }}>
+                    {L.gstin}: {state.seller.gstin}
+                  </div>
+                )}
+                {statusMeta && (
                   <span
-                    className="mt-1 inline-block rounded-full px-3 py-0.5 text-xs font-semibold"
-                    style={{ background: statusMeta.bg, color: statusMeta.fg }}
+                    style={{
+                      display: "inline-block",
+                      marginTop: 6,
+                      borderRadius: 9999,
+                      padding: "2px 10px",
+                      fontSize: 10,
+                      fontWeight: 700,
+                      letterSpacing: "0.06em",
+                      background: statusMeta.bg,
+                      color: statusMeta.fg,
+                    }}
                   >
                     {statusMeta.text}
                   </span>
+                )}
+              </div>
+            </div>
+
+            {/* Dates + amount due */}
+            <div
+              style={{
+                ...bandStyle,
+                marginTop: 24,
+                padding: "18px 40px",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <div style={{ display: "flex", gap: 90 }}>
+                <div>
+                  <div style={{ ...label, color: MUTE, fontWeight: 600 }}>{L.date}</div>
+                  <div style={{ marginTop: 3, fontSize: 13, fontWeight: 700 }}>{formatDate(state.invoiceDate)}</div>
+                </div>
+                <div>
+                  <div style={{ ...label, color: MUTE, fontWeight: 600 }}>{L.due}</div>
+                  <div style={{ marginTop: 3, fontSize: 13, fontWeight: 700 }}>{formatDate(state.dueDate)}</div>
                 </div>
               </div>
-
-              {/* Parties */}
-              <div className="mt-7 grid grid-cols-2 gap-10">
-                <Party
-                  title={L.from}
-                  accent={accent}
-                  name={state.seller.name || muted(L.placeholderSeller)}
-                  gstin={opt.showGstin && state.seller.gstin ? `${L.gstin}: ${state.seller.gstin}` : ""}
-                  address={state.seller.address}
-                  email={state.seller.email}
-                  phone={state.seller.phone}
-                />
-                <Party
-                  title={L.billTo}
-                  accent={accent}
-                  name={state.buyer.name || muted(L.placeholderBuyer)}
-                  gstin={opt.showGstin && state.buyer.gstin ? `${L.gstin}: ${state.buyer.gstin}` : ""}
-                  address={state.buyer.address}
-                  email={state.buyer.email}
-                  phone={state.buyer.phone}
-                />
-              </div>
-
-              {validCustomFields.length > 0 && (
-                <div className="mt-5 grid grid-cols-3 gap-x-6 gap-y-2 text-xs">
-                  {validCustomFields.map((f) => (
-                    <div key={f.id}>
-                      <span className="font-medium text-gray-500">{f.label}: </span>
-                      <span className="font-semibold text-gray-900">{f.value}</span>
-                    </div>
-                  ))}
+              <div style={{ textAlign: "right" }}>
+                <div style={label}>{L.amountDue}</div>
+                <div
+                  style={{
+                    marginTop: 2,
+                    fontFamily: displayStack,
+                    fontSize: 24,
+                    fontWeight: 700,
+                    color: accent,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {money(t.balance)}
                 </div>
+              </div>
+            </div>
+
+            {/* Parties */}
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: 28,
+                padding: "24px 40px 0",
+              }}
+            >
+              {shipOn ? (
+                <>
+                  <Party
+                    primary
+                    accent={accent}
+                    labelStyle={label}
+                    title={L.billTo}
+                    name={state.buyer.name || muted(L.placeholderBuyer)}
+                    lines={[
+                      opt.showGstin && state.buyer.gstin ? `${L.gstin}: ${state.buyer.gstin}` : "",
+                      ...splitLines(state.buyer.address),
+                      state.buyer.email,
+                      state.buyer.phone,
+                    ]}
+                  />
+                  <Party
+                    accent={accent}
+                    labelStyle={label}
+                    title={L.shipTo}
+                    name={shipName || muted(L.placeholderBuyer)}
+                    lines={shipLines.length ? shipLines : [L.addShip]}
+                  />
+                </>
+              ) : (
+                <>
+                  <Party
+                    accent={accent}
+                    labelStyle={label}
+                    title={L.from}
+                    name={state.seller.name || muted(L.placeholderSeller)}
+                    lines={[
+                      opt.showGstin && state.seller.gstin ? `${L.gstin}: ${state.seller.gstin}` : "",
+                      ...sellerLines,
+                      state.seller.email,
+                      state.seller.phone,
+                    ]}
+                  />
+                  <Party
+                    primary
+                    accent={accent}
+                    labelStyle={label}
+                    title={L.billTo}
+                    name={state.buyer.name || muted(L.placeholderBuyer)}
+                    lines={[
+                      opt.showGstin && state.buyer.gstin ? `${L.gstin}: ${state.buyer.gstin}` : "",
+                      ...splitLines(state.buyer.address),
+                      state.buyer.email,
+                      state.buyer.phone,
+                    ]}
+                  />
+                </>
               )}
+            </div>
 
-              {/* Items */}
-              <table className="mt-7 w-full border-collapse text-[13px]">
+            {validCustomFields.length > 0 && (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(3, 1fr)",
+                  gap: "8px 24px",
+                  padding: "16px 40px 0",
+                  fontSize: 11,
+                }}
+              >
+                {validCustomFields.map((f) => (
+                  <div key={f.id}>
+                    <span style={{ color: MUTE, fontWeight: 500 }}>{f.label}: </span>
+                    <span style={{ fontWeight: 600 }}>{f.value}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Items table */}
+            <div style={{ padding: "22px 40px 0" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
+                <colgroup>
+                  <col />
+                  {cols.map((c, i) => (
+                    <col key={i} style={{ width: c }} />
+                  ))}
+                </colgroup>
                 <thead>
-                  <tr style={thStyle} className="text-left text-xs font-semibold">
-                    <th className="w-9 px-3 py-2.5">#</th>
-                    <th className="px-3 py-2.5">{L.desc}</th>
-                    <th className="w-24 px-3 py-2.5">{L.hsn}</th>
+                  <tr style={headRow}>
+                    <th style={{ ...th("left"), paddingLeft: 8 }}>{L.desc}</th>
+                    <th style={th("left")}>{L.hsn}</th>
+                    <th style={th("right")}>{L.qty}</th>
+                    <th style={th("right")}>{L.rate}</th>
+                    {showDisc && <th style={th("right")}>{L.discount}</th>}
+                    {showTax && <th style={th("right")}>{L.taxable}</th>}
+                    {showTax && intra && <th style={th("right")}>{L.cgst}</th>}
+                    {showTax && intra && <th style={th("right")}>{L.sgst}</th>}
+                    {showTax && !intra && <th style={th("right")}>{L.igst}</th>}
                     {customCols.map((c) => (
-                      <th key={c.id} className="px-3 py-2.5">
+                      <th key={c.id} style={th("right")}>
                         {c.label}
                       </th>
                     ))}
-                    <th className="w-14 px-3 py-2.5 text-right">{L.qty}</th>
-                    <th className="w-24 px-3 py-2.5 text-right">{L.rate}</th>
-                    {showDisc && <th className="w-16 px-3 py-2.5 text-right">{L.discount}</th>}
-                    {showTax && <th className="w-14 px-3 py-2.5 text-right">{L.tax}</th>}
-                    <th className="w-28 px-3 py-2.5 text-right">{L.amount}</th>
+                    <th style={{ ...th("right"), paddingRight: 8 }}>{L.amount}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {state.items.map((item, i) => {
                     const gross = (item.qty || 0) * (item.rate || 0);
-                    const line = gross - gross * ((item.discountPercent || 0) / 100);
+                    const disc = gross * ((item.discountPercent || 0) / 100);
+                    const taxable = gross - disc;
+                    const pct = gstOn ? item.taxPercent || 0 : 0;
+                    const taxAmt = (taxable * pct) / 100;
+                    const lineAmount = taxable + taxAmt;
+                    const last = i === state.items.length - 1;
+                    const desc = item.extra?.desc || "";
                     return (
                       <tr
                         key={item.id}
-                        className="align-top"
                         style={{
-                          background: tpl !== "minimal" && i % 2 === 1 ? "#F9FAFB" : undefined,
-                          borderBottom: "1px solid #E5E7EB",
+                          background: tpl !== "minimal" && i % 2 === 1 ? ZEBRA : "#fff",
+                          borderBottom: last ? `2px solid ${accent}` : `1px solid ${LINE}`,
                         }}
                       >
-                        <td className="px-3 py-3 text-gray-500">{i + 1}</td>
-                        <td className="whitespace-pre-line break-words px-3 py-3 font-medium">
-                          {item.description || muted(L.placeholderItem)}
+                        <td style={{ ...td("left"), paddingLeft: 8, paddingRight: 12 }}>
+                          <div style={{ fontSize: 12, fontWeight: 700, color: INK, wordBreak: "break-word", whiteSpace: "pre-line" }}>
+                            {item.description || muted(L.placeholderItem)}
+                          </div>
+                          {desc && (
+                            <div
+                              style={{
+                                marginTop: 5,
+                                fontSize: 10,
+                                lineHeight: 1.7,
+                                color: MUTE,
+                                wordBreak: "break-word",
+                                whiteSpace: "pre-line",
+                              }}
+                            >
+                              {desc}
+                            </div>
+                          )}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-3">{item.extra?.hsn || muted("—")}</td>
+                        <td style={{ ...td("left"), wordBreak: "break-all" }}>{item.extra?.hsn || muted("—")}</td>
+                        <td style={td("right")}>{item.qty || 0}</td>
+                        <td style={{ ...td("right"), whiteSpace: "nowrap" }}>{money(item.rate)}</td>
+                        {showDisc && (
+                          <td style={td("right")}>
+                            <div>{item.discountPercent ? `${item.discountPercent}%` : "-"}</div>
+                            {disc > 0 && <div style={{ marginTop: 2 }}>{money(disc)}</div>}
+                          </td>
+                        )}
+                        {showTax && <td style={{ ...td("right"), whiteSpace: "nowrap" }}>{money(taxable)}</td>}
+                        {showTax && intra && (
+                          <>
+                            <td style={td("right")}>
+                              <div>{pct ? `${pct / 2}%` : "-"}</div>
+                              {taxAmt > 0 && <div style={{ marginTop: 2 }}>{money(taxAmt / 2)}</div>}
+                            </td>
+                            <td style={td("right")}>
+                              <div>{pct ? `${pct / 2}%` : "-"}</div>
+                              {taxAmt > 0 && <div style={{ marginTop: 2 }}>{money(taxAmt / 2)}</div>}
+                            </td>
+                          </>
+                        )}
+                        {showTax && !intra && (
+                          <td style={td("right")}>
+                            <div>{pct ? `${pct}%` : "-"}</div>
+                            {taxAmt > 0 && <div style={{ marginTop: 2 }}>{money(taxAmt)}</div>}
+                          </td>
+                        )}
                         {customCols.map((c) => (
-                          <td key={c.id} className="px-3 py-3">
-                            {item.extra[c.id] || ""}
+                          <td key={c.id} style={{ ...td("right"), wordBreak: "break-word" }}>
+                            {item.extra?.[c.id] || ""}
                           </td>
                         ))}
-                        <td className="whitespace-nowrap px-3 py-3 text-right">{item.qty || 0}</td>
-                        <td className="whitespace-nowrap px-3 py-3 text-right">{money(item.rate)}</td>
-                        {showDisc && (
-                          <td className="whitespace-nowrap px-3 py-3 text-right">
-                            {item.discountPercent ? `${item.discountPercent}%` : "—"}
-                          </td>
-                        )}
-                        {showTax && (
-                          <td className="whitespace-nowrap px-3 py-3 text-right">
-                            {item.taxPercent ? `${item.taxPercent}%` : "—"}
-                          </td>
-                        )}
-                        <td className="whitespace-nowrap px-3 py-3 text-right font-semibold">{money(line)}</td>
+                        <td
+                          style={{
+                            ...td("right"),
+                            paddingRight: 8,
+                            fontWeight: 700,
+                            color: INK,
+                            fontSize: 11.5,
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {money(lineAmount)}
+                        </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
+            </div>
 
-              {/* Totals + side info */}
-              <div className="mt-6 grid grid-cols-[1fr_300px] gap-8">
-                <div className="space-y-4">
-                  {state.currency === "INR" && t.total > 0 && (
-                    <div>
-                      <div className="text-[11px] font-medium text-gray-500">{L.words}</div>
-                      <div className="mt-0.5 text-[13px] font-semibold">{amountInWords(t.total)}</div>
-                    </div>
-                  )}
-
-                  {hasPayment && (
-                    <div className="rounded-xl border border-gray-200 p-4">
-                      <div className="text-xs font-semibold" style={{ color: accent }}>
-                        {L.payment}
+            {/* Payment (QR + bank) + signature + summary */}
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-end",
+                gap: 28,
+                padding: "26px 40px 0",
+              }}
+            >
+              <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
+                {showPaymentBox && (
+                  <div style={{ border: `1px solid ${LINE}`, borderRadius: 10, padding: 14 }}>
+                    <div style={label}>{L.payment}</div>
+                    <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 16 }}>
+                      {showQr && (
+                        <div style={{ flexShrink: 0, textAlign: "center" }}>
+                          <div style={{ border: `1px solid ${LINE}`, padding: 5, background: "#fff", lineHeight: 0 }}>
+                            <QRCodeSVG value={upiUrl} size={92} level="M" bgColor="#ffffff" fgColor="#111827" />
+                          </div>
+                          <div style={{ marginTop: 4, fontSize: 9.5, fontWeight: 600, color: MUTE }}>{L.scan}</div>
+                        </div>
+                      )}
+                      <div style={{ minWidth: 0, fontSize: 11, lineHeight: 1.8 }}>
+                        {showQr && <Row k={L.upi} v={pay.upiId.trim()} />}
+                        {showBank && pay.bankName && <Row k={L.bank} v={pay.bankName} />}
+                        {showBank && pay.accountName && <Row k={L.holder} v={pay.accountName} />}
+                        {showBank && pay.accountNumber && <Row k={L.accNo} v={pay.accountNumber} />}
+                        {showBank && pay.ifsc && <Row k={L.ifsc} v={pay.ifsc} />}
                       </div>
-                      <div className="mt-2 flex items-start justify-between gap-4">
-                        <dl className="space-y-1 text-xs">
-                          {pay.bankName && <Row k={L.bank} v={pay.bankName} />}
-                          {pay.accountName && <Row k={L.holder} v={pay.accountName} />}
-                          {pay.accountNumber && <Row k={L.accNo} v={pay.accountNumber} />}
-                          {pay.ifsc && <Row k={L.ifsc} v={pay.ifsc} />}
-                          {pay.upiId && <Row k={L.upi} v={pay.upiId} />}
-                        </dl>
-                        {opt.showQr && upiUrl && <UpiQr upiUrl={upiUrl} />}
-                      </div>
                     </div>
-                  )}
-                </div>
-
-                <div>
-                  <div className="space-y-1.5 text-[13px]">
-                    <TotalRow k={L.subtotal} v={money(t.subtotal)} />
-                    {t.discount > 0 && <TotalRow k={L.discountLbl} v={`− ${money(t.discount)}`} />}
-                    {t.tax > 0 && state.gstMode === "intra" && (
-                      <>
-                        <TotalRow k={L.cgst} v={money(t.cgst)} />
-                        <TotalRow k={L.sgst} v={money(t.sgst)} />
-                      </>
-                    )}
-                    {t.tax > 0 && state.gstMode === "inter" && <TotalRow k={L.igst} v={money(t.igst)} />}
-                    {t.shipping > 0 && <TotalRow k={L.shipping} v={money(t.shipping)} />}
-                    {t.other > 0 && <TotalRow k={L.other} v={money(t.other)} />}
-                    {Math.abs(t.roundOff) >= 0.005 && (
-                      <TotalRow k={L.roundOff} v={`${t.roundOff > 0 ? "+" : "−"} ${money(Math.abs(t.roundOff))}`} />
-                    )}
                   </div>
+                )}
 
-                  <div
-                    className="mt-3 flex items-center justify-between gap-3 rounded-xl px-4 py-3"
-                    style={{ background: accent, color: "#fff" }}
-                  >
-                    <span className="text-sm font-semibold">{L.total}</span>
-                    <span className="whitespace-nowrap text-lg font-extrabold">{money(t.total)}</span>
-                  </div>
-
-                  {t.paid > 0 && (
-                    <div className="mt-3 space-y-1.5 text-[13px]">
-                      <TotalRow k={L.paid} v={`− ${money(t.paid)}`} />
-                      <div className="flex items-center justify-between border-t border-gray-300 pt-2 font-bold">
-                        <span>{L.balance}</span>
-                        <span className="whitespace-nowrap">{money(t.balance)}</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Notes & terms */}
-              {((opt.showNotes && state.notes.trim()) || (opt.showTerms && state.terms.trim())) && (
-                <div className="mt-7 grid grid-cols-2 gap-8 border-t border-gray-200 pt-5 text-xs">
-                  {opt.showNotes && state.notes.trim() && (
-                    <div>
-                      <div className="font-semibold" style={{ color: accent }}>
-                        {L.notes}
-                      </div>
-                      <p className="mt-1 whitespace-pre-line text-gray-700">{state.notes}</p>
-                    </div>
-                  )}
-                  {opt.showTerms && state.terms.trim() && (
-                    <div>
-                      <div className="font-semibold" style={{ color: accent }}>
-                        {L.terms}
-                      </div>
-                      <p className="mt-1 whitespace-pre-line text-gray-700">{state.terms}</p>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Signature */}
-              {opt.showSignature && (
-                <div className="mt-8 flex justify-end">
-                  <div style={{ width: 224, textAlign: "center" }}>
+                {opt.showSignature && (
+                  <div style={{ width: 210, textAlign: "center" }}>
                     <div
                       style={{
                         display: "flex",
@@ -656,19 +881,160 @@ export default function InvoicePreview({
                         />
                       )}
                     </div>
-                    <div className="mt-1 border-t border-gray-400 pt-1 text-xs text-gray-600">{L.sign}</div>
+                    <div style={{ borderTop: `1px solid ${LINE}`, paddingTop: 6, fontSize: 10, color: SOFT }}>
+                      {L.sign}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Summary */}
+              <div style={{ width: 300, flexShrink: 0 }}>
+                <div style={{ border: `1px solid ${LINE}`, borderBottom: "none" }}>
+                  <div
+                    style={{
+                      ...label,
+                      background: ZEBRA,
+                      padding: "8px 12px",
+                      color: MUTE,
+                      borderBottom: `1px solid ${LINE}`,
+                    }}
+                  >
+                    {state.language === "Hindi" ? "इनवॉइस सारांश" : "INVOICE SUMMARY"}
+                  </div>
+                  <SumRow k={L.subtotal} v={money(t.subtotal)} />
+                  {t.discount > 0 && <SumRow k={L.discountLbl} v={`-${money(t.discount)}`} />}
+                  {t.tax > 0 && intra && (
+                    <>
+                      <SumRow k={L.cgst} v={money(t.cgst)} />
+                      <SumRow k={L.sgst} v={money(t.sgst)} />
+                    </>
+                  )}
+                  {t.tax > 0 && !intra && gstOn && <SumRow k={L.igst} v={money(t.igst)} />}
+                  {t.tax > 0 && <SumRow k={L.totalTax} v={money(t.tax)} />}
+                  {t.shipping > 0 && <SumRow k={L.shipping} v={money(t.shipping)} />}
+                  {t.other > 0 && <SumRow k={L.other} v={money(t.other)} />}
+                  {Math.abs(t.roundOff) >= 0.005 && (
+                    <SumRow
+                      k={L.roundOff}
+                      v={`${t.roundOff > 0 ? "+" : "-"}${money(Math.abs(t.roundOff))}`}
+                    />
+                  )}
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    padding: "11px 12px",
+                    fontSize: 13,
+                    fontWeight: 700,
+                  }}
+                >
+                  <span>{L.grand}</span>
+                  <span style={{ whiteSpace: "nowrap" }}>{money(t.total)}</span>
+                </div>
+                {t.paid > 0 && (
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      padding: "0 12px 10px",
+                      fontSize: 12,
+                      color: MUTE,
+                    }}
+                  >
+                    <span>{L.paid}</span>
+                    <span style={{ whiteSpace: "nowrap", color: INK }}>-{money(t.paid)}</span>
+                  </div>
+                )}
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 12,
+                    padding: "13px 12px",
+                    fontSize: 14,
+                    fontWeight: 700,
+                    color: "#fff",
+                    background: accent,
+                  }}
+                >
+                  <span>{L.balance}</span>
+                  <span style={{ whiteSpace: "nowrap" }}>{money(t.balance)}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Amount in words */}
+            {state.currency === "INR" && t.total > 0 && (
+              <div style={{ padding: "20px 40px 0" }}>
+                <div
+                  style={{
+                    background: tint,
+                    border: `1px solid ${tintBorder}`,
+                    padding: "10px 16px",
+                    textAlign: "right",
+                  }}
+                >
+                  <div style={label}>{L.words}</div>
+                  <div style={{ marginTop: 4, fontSize: 12, fontWeight: 700, lineHeight: 1.5 }}>
+                    {amountInWords(t.total)}
                   </div>
                 </div>
-              )}
-            </main>
+              </div>
+            )}
 
-            <footer
-              className="flex items-center justify-between px-10 py-4 text-[11px] text-gray-500"
-              style={{ borderTop: `3px solid ${accent}` }}
+            {/* Notes + terms */}
+            {(hasNotes || hasTerms) && (
+              <div
+                style={{
+                  margin: "26px 40px 0",
+                  borderTop: `1px solid ${LINE}`,
+                  paddingTop: 16,
+                  display: "grid",
+                  gridTemplateColumns: hasNotes && hasTerms ? "1fr 1fr" : "1fr",
+                }}
+              >
+                {hasNotes && (
+                  <div style={{ paddingRight: hasTerms ? 18 : 0 }}>
+                    <div style={label}>{L.notes}</div>
+                    <p style={{ margin: "8px 0 0", fontSize: 10.5, lineHeight: 1.75, color: MUTE, whiteSpace: "pre-line" }}>
+                      {state.notes}
+                    </p>
+                  </div>
+                )}
+                {hasTerms && (
+                  <div style={{ paddingLeft: hasNotes ? 18 : 0, borderLeft: hasNotes ? `1px solid ${LINE}` : "none" }}>
+                    <div style={label}>{L.terms}</div>
+                    <p style={{ margin: "8px 0 0", fontSize: 10.5, lineHeight: 1.75, color: MUTE, whiteSpace: "pre-line" }}>
+                      {state.terms}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div style={{ flex: 1 }} />
+
+            {/* Footer */}
+            <div
+              style={{
+                marginTop: 28,
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "14px 40px",
+                fontSize: 10.5,
+                color: SOFT,
+                borderTop: `3px solid ${accent}`,
+              }}
             >
               <span>{L.thanks}</span>
               <span>Created with Invoicezy</span>
-            </footer>
+            </div>
           </div>
         </div>
       </div>
@@ -706,43 +1072,34 @@ export default function InvoicePreview({
 
 /* ------------------------------- small parts ------------------------------ */
 
-function Meta({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <div className="text-[11px] font-medium text-gray-500">{label}</div>
-      <div className="mt-0.5 break-words text-[13px] font-semibold">{value}</div>
-    </div>
-  );
-}
-
 function Party({
   title,
-  accent,
   name,
-  gstin,
-  address,
-  email,
-  phone,
+  lines,
+  primary = false,
+  accent,
+  labelStyle,
 }: {
   title: string;
+  name: ReactNode;
+  lines: string[];
+  primary?: boolean;
   accent: string;
-  name: React.ReactNode;
-  gstin: string;
-  address: string;
-  email: string;
-  phone: string;
+  labelStyle: CSSProperties;
 }) {
+  const shown = lines.filter((l) => l && l.trim() !== "");
   return (
-    <div className="min-w-0">
-      <div className="text-xs font-semibold" style={{ color: accent }}>
-        {title}
+    <div style={{ borderLeft: `4px solid ${primary ? accent : "#cbd5e1"}`, paddingLeft: 14, minWidth: 0 }}>
+      <div style={primary ? labelStyle : { ...labelStyle, color: "#64748b" }}>{title}</div>
+      <div style={{ marginTop: 4, fontSize: 13, fontWeight: 700, wordBreak: "break-word", color: primary ? INK : "#475569" }}>
+        {name}
       </div>
-      <div className="mt-1.5 break-words text-[15px] font-bold">{name}</div>
-      <div className="mt-1 space-y-0.5 text-xs text-gray-700">
-        {gstin && <div>{gstin}</div>}
-        {address && <div className="whitespace-pre-line break-words">{address}</div>}
-        {email && <div className="break-all">{email}</div>}
-        {phone && <div>{phone}</div>}
+      <div style={{ marginTop: 3 }}>
+        {shown.map((l, i) => (
+          <div key={i} style={{ fontSize: 10.5, color: MUTE, lineHeight: 1.8, wordBreak: "break-word" }}>
+            {l}
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -750,18 +1107,28 @@ function Party({
 
 function Row({ k, v }: { k: string; v: string }) {
   return (
-    <div className="flex gap-2">
-      <dt className="w-24 shrink-0 text-gray-500">{k}</dt>
-      <dd className="break-all font-medium text-gray-900">{v}</dd>
+    <div style={{ display: "flex", gap: 8 }}>
+      <span style={{ width: 84, flexShrink: 0, color: SOFT }}>{k}</span>
+      <span style={{ fontWeight: 600, color: INK, wordBreak: "break-all" }}>{v}</span>
     </div>
   );
 }
 
-function TotalRow({ k, v }: { k: string; v: string }) {
+function SumRow({ k, v }: { k: string; v: string }) {
   return (
-    <div className="flex items-center justify-between gap-3 text-gray-700">
+    <div
+      style={{
+        display: "flex",
+        justifyContent: "space-between",
+        gap: 12,
+        padding: "8px 12px",
+        fontSize: 12,
+        color: MUTE,
+        borderBottom: `1px solid ${LINE}`,
+      }}
+    >
       <span>{k}</span>
-      <span className="whitespace-nowrap font-medium text-gray-900">{v}</span>
+      <span style={{ color: INK, whiteSpace: "nowrap" }}>{v}</span>
     </div>
   );
 }

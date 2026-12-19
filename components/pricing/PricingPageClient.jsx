@@ -86,7 +86,7 @@ export default function PricingPageClient() {
         </div>
 
         {/* Cards */}
-        <div className="grid items-stretch gap-6 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid items-stretch gap-6 sm:grid-cols-3 xl:grid-cols-3">
           {plans
             .filter((plan) => plan.is_active === 'Y')
             .map((plan, index, activePlans) => (

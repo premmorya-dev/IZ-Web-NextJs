@@ -87,16 +87,18 @@ export default function PricingPageClient() {
 
         {/* Cards */}
         <div className="grid items-stretch gap-6 sm:grid-cols-2 xl:grid-cols-4">
-          {plans.map((plan, index) => (
-            <PricingCard
-              key={plan.plan_id}
-              plan={plan}
-              index={index}
-              totalPlans={plans.length}
-              plans={plans}
-              billing={billing}
-            />
-          ))}
+          {plans
+            .filter((plan) => plan.is_active === 'Y')
+            .map((plan, index, activePlans) => (
+              <PricingCard
+                key={plan.plan_id}
+                plan={plan}
+                index={index}
+                totalPlans={activePlans.length}
+                plans={activePlans}
+                billing={billing}
+              />
+            ))}
         </div>
 
         {!syncing ? null : (
